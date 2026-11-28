@@ -2556,12 +2556,7 @@ async function vCarta(main) {
              <div class="opciones" style="margin-top:8px">${chipsAgotadas(carta.guarniciones.filter((g) => g.del_dia))}</div></div>`
           : ''
       }
-      <div class="fila entre envolver">
-        <div class="segmento compacto">${[['todas', 'Todas'], ['menu', 'Menú del día'], ['extra', 'Extras'], ['bebidas', 'Bebidas']]
-          .map(([v, t]) => `<button class="${f === v ? 'activo' : ''}" data-chip="fc" data-v="${v}">${t}</button>`)
-          .join('')}</div>
-        <input class="entrada" id="buscar" type="search" placeholder="🔎 Buscar plato…" autocomplete="off" style="max-width:280px">
-      </div>
+      <input class="entrada" id="buscar" type="search" placeholder="🔎 Buscar plato…" autocomplete="off" style="max-width:280px">
       <div class="tarjeta tabla-wrap" style="padding:0">
         <table class="tabla-carta">
           <thead><tr><th>Plato</th><th>Carta / Categoría</th><th>Guarnición</th><th class="num">Precio</th>
