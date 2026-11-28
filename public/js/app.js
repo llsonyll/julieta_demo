@@ -786,6 +786,8 @@ async function cobrarAtencion(atencionId) {
     for (const [id, n] of sel) {
       $(`[data-n="${id}"]`, m).textContent = `${n}/${maxDe.get(id)}`;
       $(`[data-n="${id}"]`, m).closest('.fila-cobro').classList.toggle('on', n > 0);
+      $(`[data-menos="${id}"]`, m).disabled = n === 0;
+      $(`[data-mas-cobro="${id}"]`, m).disabled = n === maxDe.get(id);
     }
     const e = elegido();
     const total = e.reduce((s, c) => s + c.items.reduce((t, it) => t + it.precio * it.cantidad, 0), 0);
