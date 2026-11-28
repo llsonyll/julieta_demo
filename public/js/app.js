@@ -253,7 +253,7 @@ function confirmar(mensaje, { ok = 'Confirmar', peligro = false } = {}) {
  * Formulario genérico en modal.
  * campos: [{ n, l, t: text|number|password|select|check|textarea|date, op: [[valor, texto]], req, ayuda, paso, lista, attrs }]
  */
-function formulario({ titulo, campos, valores = {}, enviar, eliminar, textoEliminar = 'Eliminar' }) {
+function formulario({ titulo, campos, valores = {}, enviar, eliminar, textoEliminar = 'Eliminar', confirmarEliminar = '¿Eliminar este registro?' }) {
   const html = campos
     .map((c) => {
       const v = valores[c.n] ?? c.def ?? '';
@@ -294,7 +294,7 @@ function formulario({ titulo, campos, valores = {}, enviar, eliminar, textoElimi
   const err = $('[data-err]', m);
   if (eliminar)
     $('[data-del]', m).onclick = async () => {
-      if (!(await confirmar('¿Eliminar este registro?', { ok: 'Eliminar', peligro: true }))) return;
+      if (!(await confirmar(confirmarEliminar, { ok: textoEliminar, peligro: true }))) return;
       try {
         await eliminar();
         recargarVista();
@@ -2225,7 +2225,8 @@ async function vMesas(main) {
   const activas = mesas.filter((m) => m.activa);
   const porId = new Map(activas.map((m) => [m.id, m]));
   const principal = (m) => porId.get(m.principal_id) || m;
-  const pisos = [...new Set(activas.map((m) => m.piso))];
+  const pisos = [...new Set([...activas.map((m) => m.piso), ...plano.elementos.map((e) => e.piso)])];
+  if (!pisos.length) pisos.push('Nivel 1');
   if (!pisos.includes(S.salonPiso)) S.salonPiso = pisos[0];
   const modo = S.salonModo || 'mapa';
   const editar = puede('admin') && S.salonEditar;
@@ -2241,7 +2242,7 @@ async function vMesas(main) {
     const p = principal(m);
     const min = p.ocupada ? minutosDesde(p.ocupada_desde) : 0;
     const mostrarDatos = m.id === p.id && p.ocupada;
-    return `<button class="mesa-p ${estadoMesa(p)}${unir?.has(m.id) ? ' sel' : ''}"
+    return `<button class="mesa-p ${estadoMesa(p)} f-${esc(m.forma)}${unir?.has(m.id) ? ' sel' : ''}"
         data-m="${m.id}" style="${enPlano(m, H)}"
         title="Mesa ${esc(m.etiqueta)} · ${esc(m.piso)}">
       <b>${esc(m.numero)}</b>
@@ -2263,8 +2264,9 @@ async function vMesas(main) {
       .join('');
 
   const barraModo = editar
-    ? `<div class="aviso-modo"><b>Editando plano de ${esc(S.salonPiso)}:</b> arrastre las mesas y elementos. Toque una mesa y use "Girar" para cambiarla de horizontal a vertical.
-        <div class="fila"><button class="btn chico" id="girar" disabled>⟳ Girar</button><button class="btn chico" id="cancelar-modo">Cancelar</button><button class="btn chico primario" id="guardar-plano">Guardar plano</button></div></div>`
+    ? `<div class="aviso-modo"><b>Editando plano de ${esc(S.salonPiso)}:</b> arrastre las mesas y elementos. Toque una mesa para girarla, editarla o quitarla.
+        <div class="fila"><button class="btn chico" id="agregar-mesa">＋ Agregar mesa</button><button class="btn chico" id="girar" disabled>⟳ Girar</button><button class="btn chico" id="editar-mesa" disabled>✏️ Editar</button><button class="btn chico peligro" id="quitar-mesa" disabled>🗑 Quitar</button></div>
+        <div class="fila"><button class="btn chico" id="cancelar-modo">Cancelar</button><button class="btn chico primario" id="guardar-plano">Guardar plano</button></div></div>`
     : unir
       ? `<div class="aviso-modo"><b>Unir mesas:</b> toque las mesas que se van a juntar (${unir.size} elegidas).
           <div class="fila"><button class="btn chico" id="cancelar-modo">Cancelar</button><button class="btn chico primario" id="confirmar-unir" ${unir.size < 2 ? 'disabled' : ''}>Unir ${esc(
@@ -2329,7 +2331,7 @@ async function vMesas(main) {
   S.timers.forEach(clearInterval);
   S.timers = editar || unir ? [] : [setInterval(() => recargarVista(), 60000)]; // ponytail: refresca los minutos cada 60 s
 
-  if (editar) return editarPlano(main, H, otraVez);
+  if (editar) return editarPlano(main, H, otraVez, mesas);
 
   $$('[data-m]', main).forEach(
     (el) =>
@@ -2384,7 +2386,7 @@ async function vMesas(main) {
 }
 
 // Modo edición del plano (admin): arrastrar mesas y elementos, girar mesas y guardar
-function editarPlano(main, H, alTerminar) {
+function editarPlano(main, H, alTerminar, mesas) {
   const plano = $('.plano-nivel', main);
   const cambios = new Map(); // "m12" / "e3" -> { id, x, y, ancho, alto }
   let elegido = null;
@@ -2404,14 +2406,17 @@ function editarPlano(main, H, alTerminar) {
   };
   const pintar = (el, d) => (el.style.cssText = enPlano(d, H));
   const redondear = (v) => Math.round(v * 2) / 2; // se alinea a media unidad
+  const seleccionar = (el) => {
+    if (elegido) elegido.classList.remove('elegido');
+    elegido = el;
+    el.classList.add('elegido');
+    ['#girar', '#editar-mesa', '#quitar-mesa'].forEach((b) => ($(b, main).disabled = !el.dataset.m));
+  };
   $$('.mesa-p, .elem', plano).forEach((el) => {
     el.onclick = null;
     el.onpointerdown = (ev) => {
       ev.preventDefault();
-      if (elegido) elegido.classList.remove('elegido');
-      elegido = el;
-      el.classList.add('elegido');
-      $('#girar', main).disabled = !el.dataset.m;
+      seleccionar(el);
       const d = datos(el);
       const unidad = plano.getBoundingClientRect().width / 100; // px por unidad
       const inicio = { px: ev.clientX, py: ev.clientY, x: d.x, y: d.y };
@@ -2431,13 +2436,78 @@ function editarPlano(main, H, alTerminar) {
     d.x = Math.min(d.x, 100 - d.ancho);
     pintar(elegido, d);
   };
-  $('#guardar-plano', main).onclick = async () => {
+  // las posiciones movidas se guardan antes de agregar/editar/quitar (la vista se vuelve a dibujar)
+  const guardarPosiciones = async () => {
     const lista = [...cambios.entries()];
+    if (!lista.length) return;
+    await api('PUT', '/api/plano', {
+      mesas: lista.filter(([k]) => k[0] === 'm').map(([, v]) => v),
+      elementos: lista.filter(([k]) => k[0] === 'e').map(([, v]) => v),
+    });
+    cambios.clear();
+  };
+  // la mesa recién agregada queda elegida, lista para arrastrarla
+  if (S.planoElegir) {
+    const el = $(`[data-m="${S.planoElegir}"]`, plano);
+    S.planoElegir = null;
+    if (el) {
+      seleccionar(el);
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+  const formas = [['rectangular', 'Rectangular'], ['cuadrada', 'Cuadrada'], ['redonda', 'Redonda']];
+  const camposMesa = (numero) => [
+    { n: 'numero', l: 'Número o nombre de mesa', req: true, def: numero },
+    { n: 'capacidad', l: 'Capacidad (personas)', t: 'number', paso: '1', def: 4 },
+    { n: 'forma', l: 'Forma', t: 'select', op: formas, def: 'rectangular' },
+  ];
+  $('#agregar-mesa', main).onclick = () => {
+    const nums = mesas.map((m) => parseInt(m.numero, 10)).filter(Number.isFinite);
+    formulario({
+      titulo: `Agregar mesa en ${S.salonPiso}`,
+      campos: camposMesa(String(nums.length ? Math.max(...nums) + 1 : 1)),
+      enviar: async (d) => {
+        await guardarPosiciones();
+        const m = await api('POST', '/api/mesas', { ...d, piso: S.salonPiso });
+        S.planoElegir = m.id;
+      },
+    });
+  };
+  const mesaElegida = () => elegido?.dataset.m && mesas.find((m) => m.id === Number(elegido.dataset.m));
+  $('#editar-mesa', main).onclick = () => {
+    const m = mesaElegida();
+    if (!m) return;
+    formulario({
+      titulo: `Mesa ${m.numero}`,
+      campos: camposMesa(m.numero),
+      valores: m,
+      enviar: async (d) => {
+        await guardarPosiciones();
+        await api('PUT', `/api/mesas/${m.id}`, d);
+        S.planoElegir = m.id;
+      },
+    });
+  };
+  $('#quitar-mesa', main).onclick = async () => {
+    const m = mesaElegida();
+    if (!m) return;
+    const ok = await confirmar(`¿Quitar la mesa ${m.numero} del plano? Si ya tuvo ventas, se retira y sus ventas siguen en los reportes; se puede reactivar en Configuración → Mesas.`, {
+      ok: 'Quitar mesa',
+      peligro: true,
+    });
+    if (!ok) return;
     try {
-      await api('PUT', '/api/plano', {
-        mesas: lista.filter(([k]) => k[0] === 'm').map(([, v]) => v),
-        elementos: lista.filter(([k]) => k[0] === 'e').map(([, v]) => v),
-      });
+      await guardarPosiciones();
+      const r = await api('DELETE', `/api/mesas/${m.id}`);
+      toast(r.retirada ? `Mesa ${m.numero} retirada del plano` : `Mesa ${m.numero} eliminada`, 'ok');
+      alTerminar();
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  };
+  $('#guardar-plano', main).onclick = async () => {
+    try {
+      await guardarPosiciones();
       S.salonEditar = false;
       toast('Plano guardado', 'ok');
       alTerminar();
@@ -3227,24 +3297,33 @@ async function adminUsuarios(cont) {
 
 async function adminMesas(cont) {
   const mesas = await api('GET', '/api/mesas');
+  const activas = mesas.filter((m) => m.activa);
+  const retiradas = mesas.filter((m) => !m.activa);
+  const nums = mesas.map((m) => parseInt(m.numero, 10)).filter(Number.isFinite);
   const campos = [
-    { n: 'numero', l: 'Número o nombre de mesa', req: true },
+    { n: 'numero', l: 'Número o nombre de mesa', req: true, def: String(nums.length ? Math.max(...nums) + 1 : 1) },
     { n: 'capacidad', l: 'Capacidad (personas)', t: 'number', paso: '1', def: 4 },
-    { n: 'piso', l: 'Nivel', def: 'Nivel 1', lista: [...new Set(mesas.map((m) => m.piso))], ayuda: 'La ubicación en el plano se ajusta en Salón → Editar plano' },
-    { n: 'activa', l: 'Activa', t: 'check', def: true },
+    { n: 'piso', l: 'Nivel', def: activas[0]?.piso || 'Nivel 1', lista: [...new Set(mesas.map((m) => m.piso))], ayuda: 'Se ubica sola en un espacio libre del plano; para moverla use Salón → Editar plano' },
+    { n: 'forma', l: 'Forma', t: 'select', op: [['rectangular', 'Rectangular'], ['cuadrada', 'Cuadrada'], ['redonda', 'Redonda']], def: 'rectangular' },
   ];
+  const fila = (m, boton) => `<div class="item">
+      <div class="crecer"><b>Mesa ${esc(m.numero)}</b> ${m.ocupada ? '<span class="etiqueta llevar">OCUPADA</span>' : ''}
+        <div class="suave peq">${m.capacidad} personas · ${esc(m.piso)}</div></div>
+      ${boton}</div>`;
   cont.innerHTML = `
     <div class="tarjeta">
-      <div class="fila entre"><h3>Mesas (${mesas.length})</h3><button class="btn chico primario" id="nuevo">＋ Nueva</button></div>
-      <div class="lista-admin">${mesas
-        .map(
-          (m) => `<div class="item">
-            <div class="crecer"><b>Mesa ${esc(m.numero)}</b> ${m.ocupada ? '<span class="etiqueta llevar">OCUPADA</span>' : ''} ${!m.activa ? '<span class="etiqueta agotado">INACTIVA</span>' : ''}
-              <div class="suave peq">${m.capacidad} personas · ${esc(m.piso)}</div></div>
-            <button class="btn chico" data-edit="${m.id}">✏️</button></div>`
-        )
-        .join('')}</div>
-    </div>`;
+      <div class="fila entre"><h3>Mesas (${activas.length})</h3><button class="btn chico primario" id="nuevo">＋ Nueva</button></div>
+      <div class="lista-admin">${activas.map((m) => fila(m, `<button class="btn chico" data-edit="${m.id}">✏️</button>`)).join('') || '<div class="vacio">No hay mesas.</div>'}</div>
+    </div>
+    ${
+      retiradas.length
+        ? `<div class="tarjeta">
+            <h3>Mesas retiradas (${retiradas.length})</h3>
+            <p class="suave peq">Ya no aparecen en el plano; sus ventas siguen en los reportes.</p>
+            <div class="lista-admin">${retiradas.map((m) => fila(m, `<button class="btn chico" data-reactivar="${m.id}">↩️ Reactivar</button>`)).join('')}</div>
+          </div>`
+        : ''
+    }`;
   $('#nuevo', cont).onclick = () => formulario({ titulo: 'Nueva mesa', campos, enviar: (d) => api('POST', '/api/mesas', d) });
   $$('[data-edit]', cont).forEach(
     (b) =>
@@ -3255,12 +3334,26 @@ async function adminMesas(cont) {
           campos,
           valores: m,
           enviar: (d) => api('PUT', `/api/mesas/${m.id}`, d),
+          textoEliminar: 'Quitar mesa',
+          confirmarEliminar: `¿Quitar la mesa ${m.numero}? Si ya tuvo ventas, se retira y sus ventas siguen en los reportes.`,
           eliminar: async () => {
             const r = await api('DELETE', `/api/mesas/${m.id}`);
             cerrarModal();
-            toast(r.desactivada ? 'La mesa tiene historial: se desactivó' : 'Mesa eliminada', 'ok');
+            toast(r.retirada ? `Mesa ${m.numero} retirada (se puede reactivar)` : `Mesa ${m.numero} eliminada`, 'ok');
           },
         });
+      })
+  );
+  $$('[data-reactivar]', cont).forEach(
+    (b) =>
+      (b.onclick = async () => {
+        try {
+          const m = await api('PUT', `/api/mesas/${b.dataset.reactivar}`, { activa: true });
+          toast(`Mesa ${m.numero} de vuelta en el plano (${m.piso})`, 'ok');
+          recargarVista();
+        } catch (e) {
+          toast(e.message, 'error');
+        }
       })
   );
 }
