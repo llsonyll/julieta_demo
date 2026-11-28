@@ -2529,7 +2529,7 @@ async function vCarta(main) {
         puedeAgotar
           ? `<div class="tarjeta"><div class="fila entre envolver"><b>🥗 Guarniciones de hoy</b>
                <small class="suave">Toque una para marcarla agotada hoy (mañana vuelve a estar disponible)</small></div>
-             <div class="opciones" style="margin-top:8px">${chipsAgotadas(carta.guarniciones)}</div></div>`
+             <div class="opciones" style="margin-top:8px">${chipsAgotadas(carta.guarniciones.filter((g) => g.del_dia))}</div></div>`
           : ''
       }
       <div class="fila entre envolver">
@@ -2919,8 +2919,6 @@ async function adminCarta(cont) {
           .filter((g) => g.activo)
           .map((g) => `<button class="chip ${g.del_dia ? 'activo' : ''}" data-guar="${g.id}" data-v="${g.del_dia ? 0 : 1}">${g.del_dia ? '✓ ' : ''}${esc(g.nombre)}</button>`)
           .join('')}</div>
-        <div class="etiqueta-campo" style="margin-top:14px">¿Se acabó alguna este día? Tóquela para marcarla agotada (solo por este día)</div>
-        <div class="opciones">${chipsAgotadas(carta.guarniciones)}</div>
         <form class="fila" id="form-guar" style="margin-top:10px"><input class="entrada crecer" name="nombre" placeholder="Nueva guarnición…" autocomplete="off"><button class="btn chico">Agregar</button></form>
       </div>
 
@@ -2999,7 +2997,6 @@ async function adminCarta(cont) {
   // Botón quitar segundo variable
   $$('[data-menu]', cont).forEach((x) => (x.onclick = () => alternarMenu(Number(x.dataset.menu), x.dataset.v === '1')));
 
-  enlazarAgotadas(cont, fecha, recargar);
   $$('[data-guar]', cont).forEach(
     (x) =>
       (x.onclick = async () => {
