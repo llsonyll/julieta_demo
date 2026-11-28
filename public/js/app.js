@@ -2477,23 +2477,15 @@ function enlazarAgotadas(cont, fecha, despues) {
 async function vCarta(main) {
   const admin = puede('admin');
   const puedeAgotar = puede('admin', 'cocina', 'caja');
-  const carta = await api('GET', `/api/carta${admin ? '?completo=1' : ''}`);
+  const carta = await api('GET', '/api/carta');
   const f = S.filtroCarta || 'todas';
   const todos = [...(carta.sopas || []), ...(carta.refrescos || []), ...carta.menu, ...carta.extras, ...(carta.bebidas || [])];
   const lista = todos.filter((p) => f === 'todas' || p.tipo === f);
   const delDia = carta.guarniciones.filter((g) => g.activo && g.del_dia);
   const aEleccion = delDia.map((g) => (g.agotada ? `${g.nombre} (agotada)` : g.nombre));
-  const menuHoy = carta.sopa ? carta.menu.filter((p) => p.activo && p.en_carta).length : 0;
-  const extrasActivos = carta.extras.filter((p) => p.activo).length;
-  const bebidasActivos = (carta.bebidas || []).filter((p) => p.activo).length;
-  // Estado: sopa / segundo variable = "sale hoy"; segundo fijo, extras y bebidas = activo
-  const delDiaMenu = (p) => p.tipo === 'menu' && p.menu_rol !== 'fijo';
-  const encendido = (p) => (delDiaMenu(p) ? p.en_carta && p.activo : p.activo);
-  const interruptor = (p) =>
-    admin && p.tipo === 'menu'
-      ? `<button class="interruptor ${encendido(p) ? 'on' : ''}" data-estado-plato="${p.id}" role="switch" aria-checked="${encendido(p) ? 'true' : 'false'}"
-           aria-label="${delDiaMenu(p) ? 'Sale hoy' : 'Activo'}: ${esc(p.nombre)}"></button>`
-      : '';
+  const menuHoy = carta.menu.length;
+  const extrasActivos = carta.extras.length;
+  const bebidasActivos = (carta.bebidas || []).length;
   const guarnicion = (p) =>
     p.tipo === 'bebidas' || p.menu_rol === 'sopa' || p.menu_rol === 'refresco'
       ? '<span class="suave">—</span>'
@@ -2501,12 +2493,11 @@ async function vCarta(main) {
         ? `${p.guarnicion_base ? esc(p.guarnicion_base) : '—'}<div class="suave peq">${p.con_eleccion ? '+ 1 a elección (sin costo)' : 'cambiable'}</div>`
         : '<span class="suave">Sin guarnición</span>';
   const fila = (p) => `
-    <tr data-buscar="${esc((p.nombre + ' ' + p.categoria + ' ' + p.descripcion).toLowerCase())}" class="${encendido(p) ? '' : 'apagado'}">
+    <tr data-buscar="${esc((p.nombre + ' ' + p.categoria + ' ' + p.descripcion).toLowerCase())}">
       <td><b>${esc(p.nombre)}</b>${p.descripcion ? `<div class="suave peq recorte">${esc(p.descripcion)}</div>` : ''}</td>
       <td>${p.tipo === 'menu' ? `Menú · ${ROL_MENU[p.menu_rol]}` : p.tipo === 'bebidas' ? 'Bebidas' : 'Extras'}<div class="suave peq">${esc(p.categoria)}</div></td>
       <td>${guarnicion(p)}</td>
       <td class="num precio">${p.tipo === 'menu' ? '<span class="suave">—</span>' : p.precio > 0 ? dinero(p.precio) : '<span class="suave">Sin precio</span>'}</td>
-      ${admin ? `<td>${interruptor(p)}</td>` : ''}
       <td>${
         puedeAgotar
           ? `<button class="insignia ${p.disponible ? 'si' : 'no'}" data-accion="disponible" data-id="${p.id}" data-v="${p.disponible ? 0 : 1}" title="Tocar para cambiar">${p.disponible ? 'Disponible' : 'Agotado'}</button>`
@@ -2550,7 +2541,7 @@ async function vCarta(main) {
       <div class="tarjeta tabla-wrap" style="padding:0">
         <table class="tabla-carta">
           <thead><tr><th>Plato</th><th>Carta / Categoría</th><th>Guarnición</th><th class="num">Precio</th>
-            ${admin ? '<th>Estado</th>' : ''}<th>Agotado</th>${admin ? '<th>Acciones</th>' : ''}</tr></thead>
+            <th>Agotado</th>${admin ? '<th>Acciones</th>' : ''}</tr></thead>
           <tbody>${lista.map(fila).join('') || `<tr><td colspan="7" class="vacio">Sin platos.</td></tr>`}</tbody>
         </table>
       </div>
@@ -2571,22 +2562,6 @@ async function vCarta(main) {
   $('#planificar', main).onclick = () => ((S.adminTab = 'carta'), ir('#/admin'));
   $('#guarniciones', main).onclick = () => ((S.adminTab = 'guarniciones'), ir('#/admin'));
   $$('[data-editar-plato]', main).forEach((x) => (x.onclick = () => formularioPlato(buscar(x.dataset.editarPlato))));
-  $$('[data-estado-plato]', main).forEach(
-    (x) =>
-      (x.onclick = async () => {
-        const p = buscar(x.dataset.estadoPlato);
-        try {
-          if (delDiaMenu(p)) {
-            // un plato de menú inactivo se reactiva al sacarlo hoy
-            if (!p.activo) await api('PUT', `/api/productos/${p.id}`, { ...p, activo: true });
-            await api('POST', '/api/carta/menu', { producto_id: p.id, incluir: !encendido(p) });
-          } else await api('PUT', `/api/productos/${p.id}`, { ...p, activo: !p.activo });
-          recargarVista();
-        } catch (e) {
-          toast(e.message, 'error');
-        }
-      })
-  );
 }
 
 // ---------- Reporte del día ----------
@@ -2817,6 +2792,7 @@ async function formularioPlato(p, { tipo, fecha } = {}) {
     { n: 'con_eleccion', l: 'Lleva una guarnición a elección', t: 'check', def: tipo !== 'bebidas', ayuda: 'Ej: picante de lisas, kapchi… (las que se ofrecen ese día)' },
     { n: 'categoria', l: 'Categoría (para ordenar la carta)', lista: categorias, def: tipo === 'bebidas' ? 'Bebidas' : tipo === 'extra' ? 'Fondos' : 'Menú del día' },
     { n: 'descripcion', l: 'Descripción (opcional)' },
+    ...(p ? [{ n: 'activo', l: 'Activo (visible en la carta)', t: 'check', ayuda: 'Desactiva para ocultar el plato sin eliminarlo.' }] : []),
   ];
   const f = formulario({
     titulo: p ? `Editar: ${p.nombre}` : 'Nuevo plato',
