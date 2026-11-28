@@ -155,20 +155,19 @@ function comprobante({ cobro, comandas, config, cajero, ahora }) {
   b.push(texto(`Comanda${comandas.length > 1 ? 's' : ''}:${comandas.map((c) => `#${c.numero_dia}`).join(', ')}`, 9));
   b.push(linea(), fila('Cant. Descripción', 'Importe', 9, true), espacio(2));
 
-  // agrupa líneas iguales de todas las comandas
+  // agrupa líneas iguales de todas las comandas; al cliente no le importa la guarnición
+  // ni qué segundo eligió: todo plato de menú sale como "Menú del día"
+  // ponytail: si algún día se cobra guarnición adicional, mostrarla aquí
   const grupos = new Map();
   for (const c of comandas)
     for (const it of c.items) {
-      const det = [it.guarnicion_base, it.guarnicion_eleccion].filter(Boolean).join(' + ');
-      const k = `${it.nombre}|${det}|${it.precio}`;
-      const g = grupos.get(k) || { nombre: it.nombre, det, precio: it.precio, cantidad: 0 };
+      const nombre = it.tipo === 'menu' ? 'Menú del día' : it.nombre;
+      const k = `${nombre}|${it.precio}`;
+      const g = grupos.get(k) || { nombre, precio: it.precio, cantidad: 0 };
       g.cantidad += it.cantidad;
       grupos.set(k, g);
     }
-  for (const g of grupos.values()) {
-    b.push(fila(`${g.cantidad} x ${g.nombre}`, dinero(g.precio * g.cantidad), 10));
-    if (g.det) b.push(texto(g.det, 8, { sep: 3, sangria: 14 }));
-  }
+  for (const g of grupos.values()) b.push(fila(`${g.cantidad} x ${g.nombre}`, dinero(g.precio * g.cantidad), 10));
   const total = cobro ? cobro.total : comandas.reduce((s, c) => s + c.total, 0);
   b.push(linea(), fila('TOTAL', dinero(total), 14, true), espacio(4));
   if (!cobro) return [...b, linea(), centro('Documento no válido como comprobante de pago', 8)];
