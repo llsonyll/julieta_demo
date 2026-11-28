@@ -118,7 +118,6 @@ function ticketCocina(c, momento) {
   // en mesa: los platos para llevar van aparte, para empacarlos (el envase no es para cocina)
   const platos = c.items.filter((it) => it.tipo !== 'envase');
   const llevar = c.tipo === 'local' ? platos.filter((it) => it.para_llevar) : [];
-  if (llevar.length) b.push(centro(`+ ${llevar.reduce((s, it) => s + it.cantidad, 0)} PARA LLEVAR`, 13, true));
   if (c.ticket_modificado) b.push(espacio(2), centro('*** COMANDA MODIFICADA ***', 11, true));
   b.push(centro(`${String(c.enviado_en || c.creado_en).slice(11, 16)} · ${c.mozo_nombre || ''}`, 10), linea());
   const plato = (it) => {
