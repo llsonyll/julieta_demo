@@ -216,6 +216,12 @@ agregarColumna('comandas', 'mesa_etiqueta', "TEXT NOT NULL DEFAULT ''");
 }
 // Los platos de menú de versiones anteriores tenían la categoría "Menú": se unifica en "Menú del día"
 db.prepare("UPDATE productos SET categoria = 'Menú del día' WHERE tipo = 'menu' AND TRIM(categoria) IN ('', 'Menú', 'Menu')").run();
+// Guarniciones que se acabaron en una fecha (vuelven a estar disponibles al día siguiente)
+db.exec(`CREATE TABLE IF NOT EXISTS guarniciones_agotadas (
+  fecha TEXT NOT NULL,
+  guarnicion_id INTEGER NOT NULL REFERENCES guarniciones(id) ON DELETE CASCADE,
+  PRIMARY KEY (fecha, guarnicion_id)
+)`);
 db.exec(`CREATE TABLE IF NOT EXISTS plano_elementos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   piso TEXT NOT NULL,

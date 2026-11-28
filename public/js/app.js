@@ -1528,7 +1528,10 @@ async function vEditorComanda(main, r, esRecarga) {
 
   // Modal para elegir guarniciones, cantidad y nota de un plato
   function configurarPlato(p, idx) {
-    const l = idx != null ? b.lineas[idx] : { producto_id: p.id, cantidad: 1, nota: '', base: p.guarnicion_base_id || null, eleccion: null, llevar: b.tipo === 'llevar', envase: true };
+    // guarnición agotada hoy: no se puede elegir (y si es la de por defecto, no se preselecciona)
+    const agotadaHoy = (id) => !!guarPorId.get(id)?.agotada;
+    const baseInicial = p.guarnicion_base_id && !agotadaHoy(p.guarnicion_base_id) ? p.guarnicion_base_id : null;
+    const l = idx != null ? b.lineas[idx] : { producto_id: p.id, cantidad: 1, nota: '', base: baseInicial, eleccion: null, llevar: b.tipo === 'llevar', envase: true };
     let llevar = b.tipo === 'llevar' || !!l.llevar;
     let envase = l.envase ?? true;
     let base = l.base;
@@ -1539,14 +1542,18 @@ async function vEditorComanda(main, r, esRecarga) {
       ...guarniciones.filter((g) => g.id !== p.guarnicion_base_id),
     ];
     const htmlGuarnicion = p.tipo !== 'bebidas' ? `
-      <div><div class="etiqueta-campo">Guarnición (${p.guarnicion_base_id ? `por defecto: ${esc(p.guarnicion_base)}` : 'opcional'})</div>
+      <div><div class="etiqueta-campo">Guarnición (${p.guarnicion_base_id ? `por defecto: ${esc(p.guarnicion_base)}${agotadaHoy(p.guarnicion_base_id) ? ' — agotada hoy, elija otra' : ''}` : 'opcional'})</div>
         <div class="opciones">${opcionesBase
-          .map((g) => `<button type="button" class="chip ${g.id === base ? 'activo' : ''}" data-base="${g.id}">${esc(g.nombre)}</button>`)
+          .map((g) => agotadaHoy(g.id)
+            ? `<button type="button" class="chip agotada" disabled title="Agotada hoy">${esc(g.nombre)} · agotada</button>`
+            : `<button type="button" class="chip ${g.id === base ? 'activo' : ''}" data-base="${g.id}">${esc(g.nombre)}</button>`)
           .join('')}<button type="button" class="chip ${!base ? 'activo' : ''}" data-base="">Sin guarnición</button></div></div>
       ${p.con_eleccion && opcionesEleccion.length
         ? `<div><div class="etiqueta-campo">Guarnición a elección (de hoy)</div>
            <div class="opciones">${opcionesEleccion
-             .map((g) => `<button type="button" class="chip ${g.id === eleccion ? 'activo' : ''}" data-eleccion="${g.id}">${esc(g.nombre)}</button>`)
+             .map((g) => agotadaHoy(g.id)
+               ? `<button type="button" class="chip agotada" disabled title="Agotada hoy">${esc(g.nombre)} · agotada</button>`
+               : `<button type="button" class="chip ${g.id === eleccion ? 'activo' : ''}" data-eleccion="${g.id}">${esc(g.nombre)}</button>`)
              .join('')}<button type="button" class="chip ${idx != null && !eleccion ? 'activo' : ''}" data-eleccion="0">Ninguna</button></div></div>`
         : ''
       }` : '';
@@ -2441,6 +2448,32 @@ function editarPlano(main, H, alTerminar) {
 }
 
 // ---------- Cartas: menú del día (cambia a diario) + extras (carta fija) ----------
+/** Botones para marcar guarniciones agotadas en una fecha (Carta del día y Cartas) */
+const chipsAgotadas = (guarniciones) =>
+  guarniciones
+    .filter((g) => g.activo)
+    .map(
+      (g) => `<button type="button" class="chip ${g.agotada ? 'agotada-on' : ''}" data-agotar-guar="${g.id}" data-v="${g.agotada ? 0 : 1}"
+        title="${g.agotada ? 'Tocar si volvió a haber' : 'Tocar si se acabó'}">${g.agotada ? '⛔ ' : ''}${esc(g.nombre)}${g.agotada ? ' · agotada' : ''}</button>`
+    )
+    .join('') || '<span class="suave">No hay guarniciones.</span>';
+
+function enlazarAgotadas(cont, fecha, despues) {
+  $$('[data-agotar-guar]', cont).forEach(
+    (x) =>
+      (x.onclick = async () => {
+        const agotada = x.dataset.v === '1';
+        try {
+          await api('POST', '/api/carta/guarnicion/agotada', { fecha, guarnicion_id: Number(x.dataset.agotarGuar), agotada });
+          toast(agotada ? `${x.textContent.trim()} marcada agotada` : 'Guarnición disponible de nuevo', 'ok', 1800);
+          despues();
+        } catch (e) {
+          toast(e.message, 'error');
+        }
+      })
+  );
+}
+
 async function vCarta(main) {
   const admin = puede('admin');
   const puedeAgotar = puede('admin', 'cocina', 'caja');
@@ -2449,7 +2482,7 @@ async function vCarta(main) {
   const todos = [...(carta.sopas || []), ...(carta.refrescos || []), ...carta.menu, ...carta.extras, ...(carta.bebidas || [])];
   const lista = todos.filter((p) => f === 'todas' || p.tipo === f);
   const delDia = carta.guarniciones.filter((g) => g.activo && g.del_dia);
-  const aEleccion = delDia.map((g) => g.nombre);
+  const aEleccion = delDia.map((g) => (g.agotada ? `${g.nombre} (agotada)` : g.nombre));
   const menuHoy = carta.sopa ? carta.menu.filter((p) => p.activo && p.en_carta).length : 0;
   const extrasActivos = carta.extras.filter((p) => p.activo).length;
   const bebidasActivos = (carta.bebidas || []).filter((p) => p.activo).length;
@@ -2501,6 +2534,13 @@ async function vCarta(main) {
         ${tarjetaCarta('bebidas', 'Bebidas', `${bebidasActivos} bebidas activas · carta fija`)}
         <div class="tarjeta carta-resumen"><b>A elección hoy</b><small class="suave">${esc(aEleccion.join(', ') || 'ninguna marcada')}</small></div>
       </div>
+      ${
+        puedeAgotar
+          ? `<div class="tarjeta"><div class="fila entre envolver"><b>🥗 Guarniciones de hoy</b>
+               <small class="suave">Toque una para marcarla agotada hoy (mañana vuelve a estar disponible)</small></div>
+             <div class="opciones" style="margin-top:8px">${chipsAgotadas(carta.guarniciones)}</div></div>`
+          : ''
+      }
       <div class="fila entre envolver">
         <div class="segmento compacto">${[['todas', 'Todas'], ['menu', 'Menú del día'], ['extra', 'Extras'], ['bebidas', 'Bebidas']]
           .map(([v, t]) => `<button class="${f === v ? 'activo' : ''}" data-chip="fc" data-v="${v}">${t}</button>`)
@@ -2524,6 +2564,7 @@ async function vCarta(main) {
     const q = e.target.value.trim().toLowerCase();
     $$('tbody tr[data-buscar]', main).forEach((x) => x.classList.toggle('oculto', q && !x.dataset.buscar.includes(q)));
   };
+  enlazarAgotadas(main, fechaHoy(), () => vCarta(main));
   if (!admin) return;
   const buscar = (id) => todos.find((p) => p.id === Number(id));
   $('#nuevo', main).onclick = () => formularioPlato(null, { tipo: f === 'extra' ? 'extra' : f === 'bebidas' ? 'bebidas' : 'variable' });
@@ -2902,6 +2943,8 @@ async function adminCarta(cont) {
           .filter((g) => g.activo)
           .map((g) => `<button class="chip ${g.del_dia ? 'activo' : ''}" data-guar="${g.id}" data-v="${g.del_dia ? 0 : 1}">${g.del_dia ? '✓ ' : ''}${esc(g.nombre)}</button>`)
           .join('')}</div>
+        <div class="etiqueta-campo" style="margin-top:14px">¿Se acabó alguna este día? Tóquela para marcarla agotada (solo por este día)</div>
+        <div class="opciones">${chipsAgotadas(carta.guarniciones)}</div>
         <form class="fila" id="form-guar" style="margin-top:10px"><input class="entrada crecer" name="nombre" placeholder="Nueva guarnición…" autocomplete="off"><button class="btn chico">Agregar</button></form>
       </div>
 
@@ -2980,6 +3023,7 @@ async function adminCarta(cont) {
   // Botón quitar segundo variable
   $$('[data-menu]', cont).forEach((x) => (x.onclick = () => alternarMenu(Number(x.dataset.menu), x.dataset.v === '1')));
 
+  enlazarAgotadas(cont, fecha, recargar);
   $$('[data-guar]', cont).forEach(
     (x) =>
       (x.onclick = async () => {
