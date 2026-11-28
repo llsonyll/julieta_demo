@@ -554,3 +554,5 @@ main:has(.editor) { max-width: none; padding-bottom: 16px; }
 /* ---------- guarniciones agotadas en el día ---------- */
 .chip.agotada { text-decoration: line-through; opacity: .55; cursor: not-allowed; }
 .chip.agotada-on { background: #fde8e8; border-color: #f5b5b5; color: var(--peligro, #c43d3d); }
+.mesa-p.f-redonda { border-radius: 50%; }
+.mesa-p.f-cuadrada { border-radius: 6px; }
