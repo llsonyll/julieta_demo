@@ -237,6 +237,7 @@ main {
   font-weight: 700; cursor: pointer;
 }
 .contador-cant button.mas { background: var(--primario); color: #fff; }
+.contador-cant button:disabled { opacity: .3; cursor: not-allowed; }
 .contador-cant .v { min-width: 26px; text-align: center; font-weight: 800; font-size: 1.05rem; }
 .btn-nota { border: 0; background: none; color: var(--primario-2); font-size: .8rem; padding: 2px 0; cursor: pointer; font-weight: 600; }
 
