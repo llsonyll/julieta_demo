@@ -2543,7 +2543,7 @@ async function vCarta(main) {
             : ''
         }
       </div>
-      <div class="fila envolver">
+      <div class="fila envolver solo-desktop">
         ${tarjetaCarta('menu', 'Menú del día', carta.sopa ? `${dinero(carta.precio_menu)} · ${esc(carta.sopa.nombre)}${carta.refresco ? ` + ${esc(carta.refresco.nombre)}` : ''} + ${menuHoy} segundos` : 'Hoy sin menú (falta la sopa)')}
         ${tarjetaCarta('extra', 'Extras', `${extrasActivos} platos activos · carta fija`)}
         ${tarjetaCarta('bebidas', 'Bebidas', `${bebidasActivos} bebidas activas · carta fija`)}
@@ -2556,6 +2556,9 @@ async function vCarta(main) {
              <div class="opciones" style="margin-top:8px">${chipsAgotadas(carta.guarniciones.filter((g) => g.del_dia))}</div></div>`
           : ''
       }
+      <div class="segmento compacto solo-mobile">${[['todas', 'Todas'], ['menu', 'Menú del día'], ['extra', 'Extras'], ['bebidas', 'Bebidas']]
+        .map(([v, t]) => `<button class="${f === v ? 'activo' : ''}" data-chip="fc" data-v="${v}">${t}</button>`)
+        .join('')}</div>
       <input class="entrada" id="buscar" type="search" placeholder="🔎 Buscar plato…" autocomplete="off" style="max-width:280px">
       <div class="tarjeta tabla-wrap" style="padding:0">
         <table class="tabla-carta">
