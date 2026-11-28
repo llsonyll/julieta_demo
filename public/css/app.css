@@ -549,3 +549,4 @@ main:has(.editor) { max-width: none; padding-bottom: 16px; }
 
 /* Plato para llevar dentro de una comanda de mesa */
 .items li.item-llevar { border-left: 3px solid #f59e0b; padding-left: 6px; }
+.insignia.fijo { background: #e0f2fe; color: #075985; }

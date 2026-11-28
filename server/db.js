@@ -214,6 +214,8 @@ agregarColumna('comandas', 'mesa_etiqueta', "TEXT NOT NULL DEFAULT ''");
     db.exec('PRAGMA foreign_keys = ON');
   }
 }
+// Los platos de menú de versiones anteriores tenían la categoría "Menú": se unifica en "Menú del día"
+db.prepare("UPDATE productos SET categoria = 'Menú del día' WHERE tipo = 'menu' AND TRIM(categoria) IN ('', 'Menú', 'Menu')").run();
 db.exec(`CREATE TABLE IF NOT EXISTS plano_elementos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   piso TEXT NOT NULL,

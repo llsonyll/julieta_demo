@@ -1632,7 +1632,7 @@ async function vEditorComanda(main, r, esRecarga) {
     return `
       <button type="button" class="plato ${!p.disponible ? 'sin-stock' : ''}" data-mas="${p.id}" data-pid="${p.id}" ${!p.disponible ? 'disabled' : ''}>
         <span class="cuenta ${n ? '' : 'oculto'}">${n}</span>
-        <span class="fila entre"><b>${esc(p.nombre)}</b>${!p.disponible ? '<span class="insignia no">Agotado</span>' : ''}</span>
+        <span class="fila entre"><b>${esc(p.nombre)}</b>${!p.disponible ? '<span class="insignia no">Agotado</span>' : p.tipo === 'menu' && p.menu_rol === 'fijo' ? '<span class="insignia fijo" title="Sale todos los días que hay menú">Fijo</span>' : ''}</span>
         <small class="suave desc">${esc(p.descripcion)}</small>
         <span class="pie"><b class="precio">${p.tipo === 'menu' ? '' : dinero(p.precio)}</b><small class="suave">${esc(guar)}</small></span>
       </button>`;
@@ -1640,7 +1640,8 @@ async function vEditorComanda(main, r, esRecarga) {
 
   function pintarCarta() {
     const deCarta = (pestana === 'menu' ? carta.menu : pestana === 'bebidas' ? (carta.bebidas || []) : carta.extras);
-    const cats = [...new Set(deCarta.map((p) => p.categoria || 'Otros'))];
+    // en el menú del día todos son segundos: no se filtra por categoría (solo en extras y bebidas)
+    const cats = pestana === 'menu' ? [] : [...new Set(deCarta.map((p) => p.categoria || 'Otros'))];
     if (!cats.includes(categoria)) categoria = 'todos';
     const q = busqueda.toLowerCase();
     const lista = deCarta.filter(
