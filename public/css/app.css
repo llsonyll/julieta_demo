@@ -154,6 +154,12 @@ main {
 .ni-sheet-item.activo { color: var(--primario); background: #f0fdfa; }
 .ni-sheet-item .contador { margin-left: auto; }
 
+.fab {
+  position: fixed; right: 20px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 15;
+  border-radius: 30px; padding: 0 22px; height: 56px; box-shadow: 0 6px 18px rgba(15,118,110,.35);
+  font-size: 1rem;
+}
+
 /* tablet vertical / celular: la barra lateral se vuelve un cajón */
 @media (max-width: 899px) {
   .app, .app.colapsado { --lat: 0px; grid-template-columns: 1fr; }
@@ -190,11 +196,6 @@ main {
 .btn.peligro { background: #fde8e8; color: var(--peligro); }
 .btn.chico { min-height: 36px; padding: 6px 12px; font-size: .9rem; border-radius: 10px; }
 .btn.bloque { width: 100%; }
-.fab {
-  position: fixed; right: 20px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 15;
-  border-radius: 30px; padding: 0 22px; height: 56px; box-shadow: 0 6px 18px rgba(15,118,110,.35);
-  font-size: 1rem;
-}
 
 .campo { display: block; }
 .campo > span { display: block; font-size: .85rem; font-weight: 600; margin-bottom: 4px; color: var(--suave); }
