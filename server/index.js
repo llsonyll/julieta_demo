@@ -708,6 +708,7 @@ function cartaDelDia(fecha, completo) {
   const sopa = unicoDelDia(fecha, 'sopa');
   const refresco = unicoDelDia(fecha, 'refresco');
   const delDia = new Set(db.prepare('SELECT guarnicion_id FROM guarniciones_dia WHERE fecha = ?').all(fecha).map((r) => r.guarnicion_id));
+  const agotadas = guarnicionesAgotadas(fecha);
   const productos = db
     .prepare(`${SQL_PRODUCTO} WHERE ${completo ? '1=1' : 'p.activo = 1'} ORDER BY p.categoria, p.nombre`)
     .all()
@@ -715,7 +716,7 @@ function cartaDelDia(fecha, completo) {
   const guarniciones = db
     .prepare(`SELECT * FROM guarniciones WHERE ${completo ? '1=1' : 'activo = 1'} ORDER BY nombre`)
     .all()
-    .map((g) => ({ ...g, del_dia: delDia.has(g.id) ? 1 : 0 }));
+    .map((g) => ({ ...g, del_dia: delDia.has(g.id) ? 1 : 0, agotada: agotadas.has(g.id) ? 1 : 0 }));
   return {
     fecha,
     precio_menu: precioMenu(),
@@ -737,6 +738,24 @@ app.get(
   ruta((req) => {
     const fecha = esFecha(req.query.fecha) ? req.query.fecha : hoy();
     return cartaDelDia(fecha, req.user.roles.includes('admin') && req.query.completo === '1');
+  })
+);
+
+const guarnicionesAgotadas = (fecha) =>
+  new Set(db.prepare('SELECT guarnicion_id FROM guarniciones_agotadas WHERE fecha = ?').all(fecha).map((r) => r.guarnicion_id));
+
+// Marcar una guarnición como agotada (o disponible) solo para una fecha. { fecha?, guarnicion_id, agotada }
+app.post(
+  '/api/carta/guarnicion/agotada',
+  rol('admin', 'caja', 'cocina'),
+  ruta((req) => {
+    const fecha = esFecha(req.body.fecha) ? req.body.fecha : hoy();
+    const id = Number(req.body.guarnicion_id);
+    if (!db.prepare('SELECT 1 FROM guarniciones WHERE id = ?').get(id)) fail(404, 'Guarnición no encontrada');
+    if (bool(req.body.agotada)) db.prepare('INSERT OR IGNORE INTO guarniciones_agotadas (fecha, guarnicion_id) VALUES (?,?)').run(fecha, id);
+    else db.prepare('DELETE FROM guarniciones_agotadas WHERE fecha = ? AND guarnicion_id = ?').run(fecha, id);
+    emitir('productos');
+    return { ok: true };
   })
 );
 
@@ -935,6 +954,10 @@ function prepararItems(itemsBody, tipoComanda) {
   if (!Array.isArray(itemsBody) || !itemsBody.length) fail(400, 'Agregue al menos un plato');
   const getP = db.prepare(`${SQL_PRODUCTO} WHERE p.id = ?`);
   const getG = db.prepare('SELECT * FROM guarniciones WHERE id = ?');
+  const agotadas = guarnicionesAgotadas(hoy());
+  const noAgotada = (g, plato) => {
+    if (agotadas.has(g.id)) fail(400, `La guarnición "${g.nombre}" se agotó hoy: elija otra para "${plato}"`);
+  };
   const sopa = unicoDelDia(hoy(), 'sopa');
   const refresco = unicoDelDia(hoy(), 'refresco');
   const items = itemsBody.map((it) => {
@@ -952,10 +975,14 @@ function prepararItems(itemsBody, tipoComanda) {
     const defecto = p.guarnicion_base || '';
     // Todo plato admite una guarnición opcional (sin guarnición por defecto = ninguna)
     if (it.guarnicion_base_id === undefined) {
-      if (p.guarnicion_base_id) base = { id: p.guarnicion_base_id, nombre: defecto };
+      if (p.guarnicion_base_id) {
+        noAgotada({ id: p.guarnicion_base_id, nombre: defecto }, p.nombre);
+        base = { id: p.guarnicion_base_id, nombre: defecto };
+      }
     } else if (it.guarnicion_base_id) {
       const g = getG.get(Number(it.guarnicion_base_id));
       if (!g) fail(400, `Guarnición inválida en "${p.nombre}"`);
+      noAgotada(g, p.nombre);
       base = { id: g.id, nombre: g.nombre };
     }
     // Guarnición a elección (solo si el plato la lleva)
@@ -963,6 +990,7 @@ function prepararItems(itemsBody, tipoComanda) {
     if (p.con_eleccion && it.guarnicion_eleccion_id) {
       const g = getG.get(Number(it.guarnicion_eleccion_id));
       if (!g) fail(400, `Guarnición inválida en "${p.nombre}"`);
+      noAgotada(g, p.nombre);
       eleccion = { id: g.id, nombre: g.nombre };
     }
     return {
