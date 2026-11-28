@@ -557,6 +557,10 @@ function renderShell() {
   try {
     colapsado = localStorage.getItem('lateral') === 'colapsado';
   } catch {}
+  const NI_LABEL = { mesas: 'Salón', comandas: 'Pedidos', tickets: 'Cocina', comprobantes: 'SUNAT', carta: 'Carta', reporte: 'Reportes', admin: 'Config' };
+  const niTabs = tabsDelUsuario();
+  const niVis = niTabs.length <= 4 ? niTabs : niTabs.slice(0, 4);
+  const niOver = niTabs.length <= 4 ? [] : niTabs.slice(4);
   $('#app').innerHTML = `
     <div class="app${colapsado ? ' colapsado' : ''}">
       <aside class="lateral">
@@ -590,6 +594,11 @@ function renderShell() {
         </header>
         <main id="vista"></main>
       </div>
+      <nav class="nav-inferior" id="nav-inferior">
+        ${niVis.map((id) => `<a href="#/${id}" data-tab="${id}" class="ni-btn" title="${esc(TAB_INFO[id][0])}">${svg(TAB_INFO[id][2], 22)}<span>${esc(NI_LABEL[id] || TAB_INFO[id][0])}</span>${id === 'tickets' ? '<span class="contador oculto"></span>' : ''}</a>`).join('')}
+        ${niOver.length ? `<button class="ni-btn" data-accion="nav-inf-mas" aria-label="Más" id="ni-mas">${svg('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>', 22)}<span>Más</span></button>` : ''}
+      </nav>
+      ${niOver.length ? `<div class="ni-sheet oculto" id="ni-sheet"><div class="ni-sheet-fondo" data-accion="nav-inf-mas"></div><div class="ni-sheet-panel"><div class="ni-sheet-titulo">Más opciones</div>${niOver.map((id) => `<a href="#/${id}" data-tab="${id}" class="ni-sheet-item">${svg(TAB_INFO[id][2], 22)}<span>${esc(TAB_INFO[id][0])}</span>${id === 'tickets' ? '<span class="contador oculto"></span>' : ''}</a>`).join('')}</div></div>` : ''}
     </div>`;
   clearInterval(S.reloj);
   const tic = () => {
@@ -642,6 +651,13 @@ async function navegar() {
   }
   const tabActivo = { comanda: 'comandas', nueva: 'comandas', editar: 'comandas' }[r.nombre] || r.nombre;
   $$('.nav a').forEach((a) => a.classList.toggle('activo', a.dataset.tab === tabActivo));
+  $$('#nav-inferior .ni-btn[data-tab]').forEach((a) => a.classList.toggle('activo', a.dataset.tab === tabActivo));
+  const niMas = $('#ni-mas');
+  if (niMas) {
+    const niVisible = new Set($$('#nav-inferior .ni-btn[data-tab]').map((a) => a.dataset.tab));
+    niMas.classList.toggle('activo', !niVisible.has(tabActivo));
+  }
+  $('#ni-sheet')?.classList.add('oculto');
   $('.app')?.classList.remove('abierto');
   const titulo = $('#titulo-vista');
   if (titulo) titulo.textContent = TAB_INFO[tabActivo]?.[0] || '';
@@ -1081,6 +1097,14 @@ const ACCIONES = {
     } catch {}
   },
   'menu-movil': () => $('.app').classList.toggle('abierto'),
+  'nav-inf-mas': () => {
+    const sheet = $('#ni-sheet');
+    if (!sheet) return;
+    const r = rutaActual();
+    const tabActivo = { comanda: 'comandas', nueva: 'comandas', editar: 'comandas' }[r.nombre] || r.nombre;
+    $$('#ni-sheet .ni-sheet-item').forEach((a) => a.classList.toggle('activo', a.dataset.tab === tabActivo));
+    sheet.classList.toggle('oculto');
+  },
   'menu-usuario': () => {
     const t = S.me.turno;
     const m = abrirModal(`
