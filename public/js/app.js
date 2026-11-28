@@ -2490,7 +2490,7 @@ async function vCarta(main) {
   const delDiaMenu = (p) => p.tipo === 'menu' && p.menu_rol !== 'fijo';
   const encendido = (p) => (delDiaMenu(p) ? p.en_carta && p.activo : p.activo);
   const interruptor = (p) =>
-    admin
+    admin && p.tipo === 'menu'
       ? `<button class="interruptor ${encendido(p) ? 'on' : ''}" data-estado-plato="${p.id}" role="switch" aria-checked="${encendido(p) ? 'true' : 'false'}"
            aria-label="${delDiaMenu(p) ? 'Sale hoy' : 'Activo'}: ${esc(p.nombre)}"></button>`
       : '';
