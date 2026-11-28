@@ -600,3 +600,10 @@ main:has(.editor) { max-width: none; padding-bottom: 16px; }
 /* ---------- guarniciones agotadas en el día ---------- */
 .chip.agotada { text-decoration: line-through; opacity: .55; cursor: not-allowed; }
 .chip.agotada-on { background: #fde8e8; border-color: #f5b5b5; color: var(--peligro, #c43d3d); }
+
+/* ---------- visibilidad por tamaño de pantalla ---------- */
+.solo-mobile { display: none; }
+@media (max-width: 899px) {
+  .solo-mobile { display: flex; }
+  .solo-desktop { display: none; }
+}
