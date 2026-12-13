@@ -45,7 +45,7 @@ Para desarrollo (se reinicia al guardar cambios): `npm run dev`.
 | **Etapas** | Generado → **En cocina** (se genera el ticket) → **Entregado** (lo marca el mozo), y Cancelado. Cada cambio queda en el historial con hora y usuario. | Mozo, Caja, Admin |
 | **Tickets de cocina** | Pantalla "Tickets" para la PC que tiene la impresora: avisa con sonido cada ticket nuevo y permite imprimirlo (uno o todos los pendientes). En Chrome/Edge se puede activar la **impresión automática**. Si un admin modifica una comanda ya enviada, el ticket se reimprime marcado como MODIFICADA. | Caja, Admin |
 | **Cobro y comprobante** | Cobrar una comanda o **la mesa completa**, eligiendo la forma de pago (efectivo con cálculo de vuelto, Yape, Plin, tarjeta, transferencia, otro). Se genera el **comprobante en PDF**. El botón **"Detalle para boleta SUNAT"** muestra los platos agrupados (cantidad, descripción, precio e importe) para copiarlos con un toque en SEE-SOL. Un cobro se puede anular. Cobrar libera la mesa. | Caja, Admin |
-| **Comprobantes SUNAT** | Al cobrar se elige **nota de venta** (se imprime al instante) o **boleta/factura SUNAT**: se emite en SOL con los datos del cobro, se **arrastra el ZIP a la ventana de cobro** y un solo botón cobra e imprime el comprobante (ticketera o PDF) con QR. Ver sección 3.2. | Caja, Admin |
+| **Comprobantes SUNAT** | Al cobrar se elige **nota de venta** (se imprime al instante) o **boleta/factura SUNAT**: se emite en SOL con los datos del cobro, se descarga el ZIP (**aparece solo en la ventana de cobro**; también se puede arrastrar) y un solo botón cobra e imprime el comprobante (ticketera o PDF) con QR. Ver sección 3.2. | Caja, Admin |
 | **Reporte del día** | Comandas, mesas atendidas, empleados en turno, total vendido y cobrado, **cobros por forma de pago**, ventas por empleado y por mesa, platos más vendidos, **guarniciones servidas** y tiempo promedio de cocina a entrega. Se puede elegir otra fecha e imprimir. | Admin, Caja |
 | **Turnos** | El turno se abre automáticamente al ingresar. El empleado lo cierra con "Finalizar turno y salir". | Todos |
 
@@ -190,15 +190,29 @@ para emitirlas y luego imprime el comprobante a partir del XML que entrega SUNAT
 1. En la **ventana de cobro** elija **"Boleta o factura (SUNAT)"**. Aparece el detalle (cantidad,
    descripción, precio, importe) para copiarlo en SOL con un toque.
 2. **Emita en SOL** la boleta o factura y **descargue el ZIP** (o el XML).
-3. **Arrastre el ZIP a la ventana de cobro** (o toque el recuadro para elegirlo). El sistema lo lee y
-   muestra el número, el cliente y si el **total coincide** con el cobro. Soltar el archivo en la
-   ventana la pasa sola a "Boleta o factura".
+3. **El ZIP aparece solo en la ventana de cobro** apenas termina la descarga (ver "Detección
+   automática" abajo). Si no aparece, arrástrelo a la ventana o toque el recuadro para elegirlo.
+   El sistema lo lee y muestra el número, el cliente y si el **total coincide** con el cobro.
+   Al recibir el archivo, la ventana pasa sola a "Boleta o factura".
 4. Pulse **"Cobrar e imprimir Boleta …"**: registra el cobro, guarda el XML vinculado a él y lo
    **imprime** (en la ticketera asignada a comprobantes o, sin ticketera, en PDF).
    - Si el total no coincide, el botón lo advierte y pide confirmar antes de cobrar.
    - Una boleta o factura ya registrada en otro cobro se rechaza.
    - También se puede cobrar sin el archivo: el cobro queda **pendiente** y el XML se sube luego en
      la pantalla **Comprobantes SUNAT**, que además guarda el historial (reimprimir, PDF y XML original).
+
+**Detección automática de la descarga.** Si SOL se usa en la misma PC donde corre el servidor, este
+revisa la carpeta **Descargas** cada 2 segundos y toma **solo** los archivos con el nombre que pone
+SUNAT (`BOLETAEB01-…zip`, `FACTURAE001-…zip`, o `.xml`). Cualquier otra descarga se ignora, y
+también los comprobantes de otro RUC (si `ruc` está en `config.json`). Al detectar uno:
+- si hay una **ventana de cobro abierta** con "Boleta o factura" elegida o con el mismo total, entra ahí;
+- si no, el navegador de esa misma PC lo **vincula con su cobro pendiente** y ofrece imprimirlo;
+- si no hay ninguna pantalla abierta, a los 30 s queda guardado en **Comprobantes SUNAT** para vincularlo después.
+
+El archivo no se borra de Descargas. Por defecto se vigilan las Descargas de todos los usuarios de
+Windows (`C:\Users\<usuario>\Downloads`). Opciones en `config.json`, ambas opcionales:
+`"carpetaDescargas": "D:\\Mis descargas"` para usar otra carpeta, o `"vigilarDescargas": false`
+para desactivarlo. Al iniciar, el registro del servidor (`logs\servidor.log`) indica qué carpetas vigila.
 
 Lo impreso incluye los datos del XML: emisor (razón social, RUC, dirección), tipo y serie-número,
 fecha, cliente (DNI o RUC), detalle, operación gravada, IGV, importe total, monto en letras, el valor
@@ -279,6 +293,7 @@ comandas/
 │   ├── db.js              esquema SQLite, migraciones, datos iniciales y respaldos
 │   ├── pdf.js             tickets de cocina y comprobantes en PDF (80 mm)
 │   ├── sunat.js           lectura del XML de boletas y facturas de SUNAT (UBL 2.1) y su registro
+│   ├── descargas.js       detecta los ZIP/XML de SOL que se descargan en esta PC
 │   ├── escpos.js          los mismos documentos en ESC/POS para la ticketera (logo incluido)
 │   └── impresora.js       ajustes de la ticketera, cola con reintentos y envío (COM, Windows, red)
 ├── public/                app web para celulares (HTML/CSS/JS sin frameworks)

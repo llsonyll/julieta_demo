@@ -8,6 +8,7 @@ const QRCode = require('qrcode');
 const { db, tx, hoy, ahora, hashPassword, verificarPassword, esPin, sembrar, respaldar } = require('./db');
 const { generarPDF, ticketCocina, comprobante, comprobanteSunat } = require('./pdf');
 const sunat = require('./sunat');
+const descargas = require('./descargas');
 const { leerCarta, cargarCarta } = require('./carta-inicial');
 const { documentoESCPOS, documentoPrueba } = require('./escpos');
 const impresora = require('./impresora');
@@ -179,6 +180,13 @@ function direccionesRed() {
   return (reales.length ? reales : lista).map(({ ip, interfaz, url }) => ({ ip, interfaz, url }));
 }
 
+/** La petición viene de un navegador abierto en esta misma PC (localhost o una IP propia) */
+function esEstaPC(req) {
+  const ip = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  if (ip === '::1' || ip.startsWith('127.')) return true;
+  return Object.values(os.networkInterfaces()).some((ifs) => (ifs || []).some((i) => i.address === ip));
+}
+
 // QR con la dirección (solo de las direcciones de esta PC)
 app.get(
   '/api/red/qr.svg',
@@ -194,6 +202,8 @@ app.get(
 app.get('/api/config', (req, res) =>
   res.json({
     direcciones: direccionesRed(),
+    descargasSOL: vigilaDescargas(),
+    estaPC: esEstaPC(req),
     nombreRestaurante: CONFIG.nombreRestaurante,
     direccion: CONFIG.direccion,
     moneda: CONFIG.moneda,
@@ -1786,6 +1796,55 @@ app.post(
   })
 );
 
+// ---- Comprobantes descargados de SOL en esta PC (carpeta Descargas) ----
+// El servidor detecta el ZIP apenas se descarga y avisa a las pantallas. La ventana de cobro abierta lo toma;
+// si no hay ninguna, lo toma el navegador de esta PC (se vincula con su cobro pendiente y se imprime).
+// Si nadie lo toma en 30 s, se guarda sin vincular y queda en "Comprobantes SUNAT".
+const descargasSOL = new Map(); // token -> { nombre, contenido, d, timer }
+let vigilante = null;
+const vigilaDescargas = () => !!vigilante?.carpetas().length;
+
+function guardarSinTomar(token) {
+  const x = descargasSOL.get(token);
+  if (!x) return;
+  descargasSOL.delete(token);
+  try {
+    if (!vinculoExistente(x.d)) sunat.registrar(x.d, sunat.extraerXML(x.contenido), null, ahora());
+    emitir('comandas', { accion: 'sunat' });
+  } catch (e) {
+    console.warn(`Descargas: no se pudo guardar ${x.nombre}: ${e.message}`);
+  }
+}
+
+function alDescargarSOL({ nombre, contenido }) {
+  let d;
+  try {
+    d = sunat.leerComprobante(contenido);
+  } catch (e) {
+    return console.warn(`Descargas: ${nombre} no es una boleta o factura válida (${e.message})`);
+  }
+  if (CONFIG.ruc && d.emisor.ruc && d.emisor.ruc !== CONFIG.ruc)
+    return console.warn(`Descargas: ${nombre} es del RUC ${d.emisor.ruc}, no del local: se ignora`);
+  if (vinculoExistente(d)) return; // ya está en un cobro (se descargó otra vez)
+  const token = crypto.randomBytes(12).toString('hex');
+  descargasSOL.set(token, { nombre, contenido, d, timer: setTimeout(() => guardarSinTomar(token), 30000).unref() });
+  console.log(`Descargas: ${nombreCorto(d)} detectada (${nombre})`);
+  emitir('sunat-descarga', { token, nombre: `${d.tipo === '01' ? 'Factura' : 'Boleta'} ${d.serie}-${d.numero}`, numero: `${d.serie}-${d.numero}`, tipo: d.tipo, total: d.totales.total });
+}
+
+// La pantalla que lo toma recibe el archivo; las demás ya no pueden (409)
+app.post(
+  '/api/sunat/descargas/:token/tomar',
+  rol('admin', 'caja'),
+  ruta((req) => {
+    const x = descargasSOL.get(String(req.params.token));
+    if (!x) fail(409, 'Otra pantalla ya tomó este comprobante');
+    descargasSOL.delete(String(req.params.token));
+    clearTimeout(x.timer);
+    return { nombre: x.nombre, contenido: x.contenido.toString('base64') };
+  })
+);
+
 app.post(
   '/api/sunat/:id/vincular',
   rol('admin', 'caja'),
@@ -1993,5 +2052,10 @@ app.listen(PUERTO, '0.0.0.0', () => {
   console.log(`\n=== ${CONFIG.nombreRestaurante} - Sistema de comandas ===`);
   console.log(`En esta PC:      http://localhost:${PUERTO}`);
   for (const d of direccionesRed()) console.log(`Desde celulares: ${d.url}   (${d.interfaz})`);
+  if (CONFIG.vigilarDescargas !== false) {
+    vigilante = descargas.vigilar(CONFIG, alDescargarSOL);
+    const c = vigilante.carpetas();
+    console.log(c.length ? `Comprobantes de SOL: se detectan solos en ${c.join(', ')}` : 'Comprobantes de SOL: no se encontró la carpeta Descargas');
+  }
   console.log('');
 });
