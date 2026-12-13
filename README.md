@@ -209,10 +209,20 @@ también los comprobantes de otro RUC (si `ruc` está en `config.json`). Al dete
 - si no, el navegador de esa misma PC lo **vincula con su cobro pendiente** y ofrece imprimirlo;
 - si no hay ninguna pantalla abierta, a los 30 s queda guardado en **Comprobantes SUNAT** para vincularlo después.
 
-El archivo no se borra de Descargas. Por defecto se vigilan las Descargas de todos los usuarios de
-Windows (`C:\Users\<usuario>\Downloads`). Opciones en `config.json`, ambas opcionales:
-`"carpetaDescargas": "D:\\Mis descargas"` para usar otra carpeta, o `"vigilarDescargas": false`
-para desactivarlo. Al iniciar, el registro del servidor (`logs\servidor.log`) indica qué carpetas vigila.
+El archivo no se borra de Descargas.
+
+**Qué carpetas se vigilan** (Gestión → ⚙️ Configuración → *Comprobantes de SOL*, solo admin; el cambio
+se aplica al instante, sin reiniciar):
+- Por defecto, la carpeta Descargas de **cada usuario** de Windows (`C:\Users\<usuario>\Downloads`).
+  En el disco se llama `Downloads` aunque Windows esté en español y el Explorador muestre "Descargas".
+- Si la carpeta se movió (Propiedades → Ubicación) o el navegador guarda en otra, agréguela ahí con
+  **Probar** y **＋ Agregar**. Se pueden vigilar **varias** carpetas (hasta 10). Si se quitan todas,
+  vuelve a usar las Descargas de cada usuario.
+- Se puede desactivar con la casilla "Detectar las descargas de SOL".
+
+El panel muestra ✅ o ❌ para cada carpeta y el último comprobante detectado. Lo del panel tiene prioridad;
+mientras no se guarde nada ahí, valen `"carpetaDescargas"` (una ruta o una lista) y `"vigilarDescargas": false`
+de `config.json`.
 
 Lo impreso incluye los datos del XML: emisor (razón social, RUC, dirección), tipo y serie-número,
 fecha, cliente (DNI o RUC), detalle, operación gravada, IGV, importe total, monto en letras, el valor

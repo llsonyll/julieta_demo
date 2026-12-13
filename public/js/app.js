@@ -3189,7 +3189,9 @@ async function adminConfiguracion(cont) {
           <button class="btn primario" type="submit">Guardar</button>
         </form>
       </div>
+      <div class="tarjeta pila" id="cfg-descargas"></div>
     </div>`;
+  configDescargas($('#cfg-descargas', cont));
   $('#form-config', cont).onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -3199,6 +3201,90 @@ async function adminConfiguracion(cont) {
       toast(err.message, 'error');
     }
   };
+}
+
+/** Carpetas donde el servidor busca los ZIP/XML que se descargan de SOL (ver server/descargas.js) */
+async function configDescargas(caja) {
+  let est = await api('GET', '/api/descargas');
+  let carpetas = [...est.carpetas];
+  let activo = est.activo;
+  const sinGuardar = () => activo !== est.activo || JSON.stringify(carpetas) !== JSON.stringify(est.carpetas);
+  const pintar = () => {
+    const vigila = new Set(est.vigiladas);
+    const usadas = carpetas.length ? carpetas : est.porDefecto;
+    caja.innerHTML = `
+      <h3>🏛️ Comprobantes de SOL</h3>
+      <p class="suave peq">Cuando se descarga una boleta o factura en SOL en <b>esta PC</b>, el sistema la toma sola de la carpeta
+        y la pone en la ventana de cobro. Solo se miran los archivos con el nombre que pone SUNAT (BOLETAEB01-….zip, FACTURAE001-….zip).</p>
+      <label class="check"><input type="checkbox" id="d-activo" ${activo ? 'checked' : ''}> Detectar las descargas de SOL</label>
+      ${
+        activo
+          ? `<div>
+              <div class="etiqueta-campo">${carpetas.length ? 'Carpetas elegidas' : 'Carpetas Descargas de los usuarios de esta PC (automático)'}</div>
+              <ul class="lista-carpetas">${
+                usadas.length
+                  ? usadas
+                      .map(
+                        (c, i) => `<li><span class="${vigila.has(c) ? 'ok-txt' : 'error-txt'}">${vigila.has(c) ? '✅' : sinGuardar() ? '•' : '❌'}</span>
+                          <code>${esc(c)}</code>
+                          ${carpetas.length ? `<button type="button" class="btn chico" data-quitar="${i}" aria-label="Quitar">✕</button>` : ''}</li>`
+                      )
+                      .join('')
+                  : '<li class="error-txt">❌ No se encontró ninguna carpeta Descargas. Agregue la carpeta donde el navegador guarda las descargas.</li>'
+              }</ul>
+              ${!sinGuardar() && usadas.some((c) => !vigila.has(c)) ? '<small class="error-txt">❌ = la carpeta no existe en esta PC o no se puede leer.</small>' : ''}
+            </div>
+            <div class="fila envolver">
+              <input class="entrada crecer" id="d-ruta" placeholder="Ej.: D:\\Descargas" autocomplete="off" spellcheck="false">
+              <button type="button" class="btn chico" id="d-probar">Probar</button>
+              <button type="button" class="btn chico" id="d-agregar">＋ Agregar</button>
+            </div>
+            <div class="peq" id="d-prueba"></div>
+            <small class="suave d-block">Para saber la ruta: en el Explorador, clic derecho en "Descargas" → Propiedades → pestaña Ubicación.
+              ${carpetas.length ? 'Si quita todas, vuelve a usar automáticamente las Descargas de cada usuario.' : ''}</small>
+            ${est.ultima ? `<small class="suave d-block">Último comprobante detectado: <b>${esc(est.ultima.nombre)}</b> (${esc(new Date(est.ultima.cuando).toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' }))})</small>` : ''}`
+          : '<p class="suave">Desactivado: el ZIP se arrastra a la ventana de cobro.</p>'
+      }
+      <div class="fila"><button type="button" class="btn primario" id="d-guardar" ${sinGuardar() ? '' : 'disabled'}>Guardar</button></div>`;
+    $('#d-activo', caja).onchange = (e) => ((activo = e.target.checked), pintar());
+    $$('[data-quitar]', caja).forEach((b) => (b.onclick = () => (carpetas.splice(Number(b.dataset.quitar), 1), pintar())));
+    const ruta = $('#d-ruta', caja);
+    const probar = async () => {
+      const r = await api('POST', '/api/descargas/probar', { ruta: ruta.value.trim() });
+      $('#d-prueba', caja).innerHTML = r.legible
+        ? `<span class="ok-txt">✅ El servidor puede leer esta carpeta${r.comprobantes ? ` (tiene ${r.comprobantes} comprobante(s) de SOL)` : ''}.</span>`
+        : `<span class="error-txt">❌ ${esc(r.error)}</span>`;
+      return r;
+    };
+    if (ruta) {
+      $('#d-probar', caja).onclick = () => ruta.value.trim() && probar().catch((e) => toast(e.message, 'error'));
+      $('#d-agregar', caja).onclick = async () => {
+        const v = ruta.value.trim();
+        if (!v) return ruta.focus();
+        try {
+          const r = await probar();
+          if (!r.legible) return;
+          if (!carpetas.includes(v)) carpetas.push(v);
+          pintar();
+        } catch (e) {
+          toast(e.message, 'error');
+        }
+      };
+    }
+    $('#d-guardar', caja).onclick = async () => {
+      try {
+        est = await api('PUT', '/api/descargas', { activo, carpetas });
+        carpetas = [...est.carpetas];
+        activo = est.activo;
+        S.config.descargasSOL = est.activo && est.vigiladas.length > 0;
+        toast('Carpetas de SOL guardadas', 'ok');
+        pintar();
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    };
+  };
+  pintar();
 }
 
 /** Catálogo de platos */

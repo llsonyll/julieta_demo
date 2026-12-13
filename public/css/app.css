@@ -555,6 +555,11 @@ main:has(.editor) { max-width: none; padding-bottom: 16px; }
 .panel-ticketera { border-left: 5px solid var(--ok, #1e8a4c); }
 .panel-ticketera.falla { border-left-color: var(--peligro, #c43d3d); background: #fff6f6; }
 .error-txt { color: var(--peligro, #c43d3d); }
+.ok-txt { color: var(--ok, #1e8a4c); }
+.d-block { display: block; }
+.lista-carpetas { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lista-carpetas li { display: flex; align-items: center; gap: 8px; }
+.lista-carpetas code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: .85rem; }
 .aviso-suave { background: #fff7e6; border-radius: 10px; padding: 8px 12px; font-size: .9rem; }
 .cola-impresion { list-style: none; margin: 10px 0 0; padding: 0; }
 .cola-impresion li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--borde, #e3e7ee); }
