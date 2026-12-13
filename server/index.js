@@ -1804,6 +1804,55 @@ const descargasSOL = new Map(); // token -> { nombre, contenido, d, timer }
 let vigilante = null;
 const vigilaDescargas = () => !!vigilante?.carpetas().length;
 
+// Se configura en Gestión → Configuración (tabla ajustes). Sin ajuste guardado se usa config.json:
+// "vigilarDescargas": false y "carpetaDescargas" (una ruta o una lista). Sin carpetas: las Descargas de cada usuario.
+function opcionesDescargas() {
+  const leer = (clave) => db.prepare('SELECT valor FROM ajustes WHERE clave = ?').get(clave)?.valor;
+  const activo = leer('descargas_activo');
+  const carpetas = leer('descargas_carpetas');
+  return {
+    activo: activo === undefined ? CONFIG.vigilarDescargas !== false : activo === '1',
+    carpetas: carpetas === undefined ? [].concat(CONFIG.carpetaDescargas || []) : JSON.parse(carpetas),
+  };
+}
+function estadoDescargas() {
+  const o = opcionesDescargas();
+  const vigiladas = vigilante?.carpetas() || [];
+  return {
+    ...o,
+    porDefecto: descargas.descargasPorDefecto(),
+    vigiladas,
+    ultima: vigilante?.ultima() || null,
+  };
+}
+
+app.get('/api/descargas', rol('admin'), ruta(estadoDescargas));
+
+// { activo, carpetas: [ruta, ...] } (lista vacía = las Descargas de cada usuario de la PC)
+app.put(
+  '/api/descargas',
+  rol('admin'),
+  ruta((req) => {
+    const carpetas = [...new Set((Array.isArray(req.body?.carpetas) ? req.body.carpetas : []).map((c) => texto(c, 260)).filter(Boolean))];
+    if (carpetas.length > 10) fail(400, 'Máximo 10 carpetas');
+    const relativa = carpetas.find((c) => !path.isAbsolute(c));
+    if (relativa) fail(400, `"${relativa}" no es una ruta completa. Ejemplo: D:\\Descargas`);
+    tx(() => {
+      guardarAjuste('descargas_activo', req.body?.activo === false ? '0' : '1');
+      guardarAjuste('descargas_carpetas', JSON.stringify(carpetas));
+    });
+    vigilante?.recargar();
+    return estadoDescargas();
+  })
+);
+
+// Probar una carpeta antes de agregarla: { ruta } -> { existe, legible, comprobantes, error }
+app.post(
+  '/api/descargas/probar',
+  rol('admin'),
+  ruta((req) => descargas.probar(texto(req.body?.ruta, 260)))
+);
+
 function guardarSinTomar(token) {
   const x = descargasSOL.get(token);
   if (!x) return;
@@ -2052,10 +2101,9 @@ app.listen(PUERTO, '0.0.0.0', () => {
   console.log(`\n=== ${CONFIG.nombreRestaurante} - Sistema de comandas ===`);
   console.log(`En esta PC:      http://localhost:${PUERTO}`);
   for (const d of direccionesRed()) console.log(`Desde celulares: ${d.url}   (${d.interfaz})`);
-  if (CONFIG.vigilarDescargas !== false) {
-    vigilante = descargas.vigilar(CONFIG, alDescargarSOL);
-    const c = vigilante.carpetas();
-    console.log(c.length ? `Comprobantes de SOL: se detectan solos en ${c.join(', ')}` : 'Comprobantes de SOL: no se encontró la carpeta Descargas');
-  }
+  vigilante = descargas.vigilar(opcionesDescargas, alDescargarSOL);
+  const c = vigilante.carpetas();
+  if (!vigilante.activo()) console.log('Comprobantes de SOL: detección en Descargas desactivada');
+  else console.log(c.length ? `Comprobantes de SOL: se detectan solos en ${c.join(', ')}` : 'Comprobantes de SOL: no se encontró la carpeta Descargas');
   console.log('');
 });
