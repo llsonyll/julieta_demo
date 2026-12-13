@@ -315,4 +315,63 @@ function eliminar(id) {
   if (f) fs.rmSync(f, { force: true });
 }
 
-module.exports = { extraerXML, leerComprobante, textoQR, registrar, obtener, datos, rutaXML, candidatos, vincular, eliminar, TIPOS };
+// ---- Comparar los platos de la boleta con los de una venta ----
+// En SOL se escriben a mano (copiados del "Detalle para SOL"): se ignoran mayúsculas, tildes y signos,
+// y se acepta una descripción parecida (más de la mitad de sus palabras en común, sin contar "de", "con"...)
+// si el precio unitario es el mismo.
+const normalizar = (t) =>
+  String(t || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+const RELLENO = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'al', 'a', 'con', 'y', 'en', 'para', 'x']);
+const palabras = (t) => new Set(t.split(' ').filter((p) => p && !RELLENO.has(p)));
+function parecido(a, b) {
+  if (a === b) return 1;
+  const pa = palabras(a);
+  const pb = palabras(b);
+  const comunes = [...pa].filter((p) => pb.has(p)).length;
+  const sim = comunes / Math.max(pa.size, pb.size, 1);
+  // abreviado ("CHICHARRON" por "Chicharrón de cerdo"): todas las palabras del más corto están en el otro.
+  // Cuenta como parecido para ordenar, pero no como exacto (< 0.8)
+  return comunes && comunes === Math.min(pa.size, pb.size) ? Math.max(sim, 0.6) : sim;
+}
+
+/**
+ * itemsXML: d.items del comprobante. lineas: [{ nombre, precio, cantidad }] de la venta (platos iguales juntos).
+ * Devuelve { exacto, coinciden, lineas, puntaje }: exacto = mismos platos, cantidades y precios (descripción igual
+ * o casi igual); puntaje de 0 a 1 para ordenar las ventas posibles.
+ */
+function compararPlatos(itemsXML, lineas) {
+  const venta = lineas.map((l) => ({ ...l, n: normalizar(l.nombre), usada: false }));
+  let puntos = 0;
+  let coinciden = 0;
+  let exactas = 0;
+  for (const it of itemsXML) {
+    const n = normalizar(it.descripcion);
+    let mejor = null;
+    let sim = 0;
+    for (const l of venta) {
+      if (l.usada || Math.abs(l.precio - it.precioUnitario) >= 0.01) continue;
+      const p = parecido(n, l.n);
+      if (p > sim) [mejor, sim] = [l, p];
+    }
+    if (!mejor || sim <= 0.5) continue;
+    mejor.usada = true;
+    const mismaCantidad = Math.abs(mejor.cantidad - it.cantidad) < 0.001;
+    coinciden++;
+    puntos += sim * (mismaCantidad ? 1 : 0.5);
+    if (mismaCantidad && sim >= 0.8) exactas++;
+  }
+  const total = Math.max(itemsXML.length, venta.length, 1);
+  return {
+    exacto: exactas === itemsXML.length && itemsXML.length === venta.length,
+    coinciden,
+    lineas: itemsXML.length,
+    puntaje: Math.round((puntos / total) * 100) / 100,
+  };
+}
+
+module.exports = { extraerXML, leerComprobante, textoQR, registrar, obtener, datos, rutaXML, candidatos, vincular, eliminar, compararPlatos, TIPOS };

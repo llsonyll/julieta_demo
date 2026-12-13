@@ -732,7 +732,7 @@ async function copiar(texto) {
 
 // Detalle para emitir la boleta en SEE-SOL (SUNAT): platos iguales con el mismo precio en una línea
 // (las guarniciones no cambian el precio). Cada dato se copia con un toque.
-function detalleSunat(comandas, total) {
+function lineasPlatos(comandas) {
   const lineas = new Map();
   for (const c of comandas)
     for (const it of c.items) {
@@ -741,6 +741,10 @@ function detalleSunat(comandas, total) {
       l.cantidad += it.cantidad;
       lineas.set(k, l);
     }
+  return [...lineas.values()];
+}
+function detalleSunat(comandas, total) {
+  const lineas = new Map(lineasPlatos(comandas).map((l) => [`${l.nombre}|${l.precio}`, l]));
   const tasa = Number(S.config.tasaIGV) || 0;
   const n2 = (n) => Number(n).toFixed(2);
   const sinIgv = (n) => (n / (1 + tasa / 100)).toFixed(4); // 4 decimales para que el total cuadre
@@ -972,6 +976,7 @@ function abrirCobro(comandas, titulo) {
         <div class="fila entre"><b>🏛️ ${esc(nombreXML(v))}</b><button type="button" class="btn chico" id="quitar-xml">Cambiar</button></div>
         <div class="suave peq">${esc(cliente || 'Cliente sin documento')} · ${v.items} producto(s)</div>
         <div>${v.coincide === false ? `⚠️ <b class="error-txt">Total ${dinero(v.total)}: no coincide con el cobro (${dinero(total)})</b>` : `✅ Total ${dinero(v.total)}, coincide con el cobro`}</div>
+        ${v.platos?.exacto ? '<div>✅ Mismos platos que el cobro</div>' : ''}
         ${v.avisos.map((a) => `<div class="peq error-txt">⚠️ ${esc(a)}</div>`).join('')}
       </div>`;
     $('#quitar-xml', m).onclick = () => {
@@ -989,7 +994,7 @@ function abrirCobro(comandas, titulo) {
     if (archivo && archivo.size > 700 * 1024) return (err.textContent = 'El archivo es demasiado grande para ser un XML de SUNAT');
     try {
       const base64 = base64Detectado || (await leerArchivo(archivo));
-      xml = { base64, vista: await api('POST', '/api/sunat/leer', { contenido: base64, total }) };
+      xml = { base64, vista: await api('POST', '/api/sunat/leer', { contenido: base64, total, lineas: lineasPlatos(comandas) }) };
       $('#sunat', m).classList.add('oculto'); // ya se emitió: el detalle ya no hace falta
     } catch (e) {
       xml = null;
@@ -2135,9 +2140,25 @@ async function subirXML(archivo, cobroId) {
 function elegirCobro(comp, candidatos, nombre) {
   const m = abrirModal(`<div class="pila">
     <h3>¿A qué cobro corresponde la ${esc(nombre)}?</h3>
-    <div class="suave">Hay ${candidatos.length} cobros pendientes con el mismo total.</div>
+    <div class="suave">${
+      candidatos.length > 1 ? `Hay ${candidatos.length} cobros pendientes con el mismo total. Primero el que tiene los platos más parecidos.` : 'Los platos de la boleta no coinciden con el único cobro pendiente con ese total.'
+    }</div>
     ${candidatos
-      .map((c) => `<button class="btn bloque" data-cobro="${c.id}">${esc(c.lugar || 'Cobro')} · ${esc(c.comandas || '')} · ${hora(c.creado_en)} · ${dinero(c.total)}</button>`)
+      .map((c, i) => {
+        const p = c.platos;
+        const txt = !p
+          ? ''
+          : p.exacto
+            ? '✅ mismos platos'
+            : p.coinciden === p.lineas
+              ? 'platos parecidos'
+              : p.coinciden
+                ? `${p.coinciden} de ${p.lineas} platos coinciden`
+                : 'platos distintos';
+        return `<button class="btn bloque ${i === 0 && p?.coinciden ? 'primario' : ''}" data-cobro="${c.id}">${esc(c.lugar || 'Cobro')} · ${esc(c.comandas || '')} · ${hora(c.creado_en)} · ${dinero(c.total)}${
+          txt ? `<br><small>${txt}</small>` : ''
+        }</button>`;
+      })
       .join('')}
     <button class="btn bloque" data-cobro="">Ninguno (solo imprimir)</button></div>`);
   $$('[data-cobro]', m).forEach(

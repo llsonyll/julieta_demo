@@ -201,6 +201,14 @@ para emitirlas y luego imprime el comprobante a partir del XML que entrega SUNAT
    - También se puede cobrar sin el archivo: el cobro queda **pendiente** y el XML se sube luego en
      la pantalla **Comprobantes SUNAT**, que además guarda el historial (reimprimir, PDF y XML original).
 
+**Cómo se elige la venta.** No es "la última descargada": se buscan los cobros pendientes de comprobante
+con el **mismo total** (y fecha ±1 día) y se **comparan los platos** de la boleta con los de cada cobro
+(sin importar mayúsculas, tildes ni palabras como "de" o "con"; el precio unitario tiene que ser igual).
+- Un solo cobro con ese total y algún plato en común: se vincula solo.
+- Varios cobros con ese total: se vincula solo si **uno** tiene exactamente los mismos platos y cantidades;
+  si no, pregunta, mostrando primero el más parecido ("✅ mismos platos", "platos parecidos", "2 de 3…").
+- En la ventana de cobro, la boleta muestra "✅ Mismos platos que el cobro" o un aviso si no coinciden.
+
 **Detección automática de la descarga.** Si SOL se usa en la misma PC donde corre el servidor, este
 revisa la carpeta **Descargas** cada 2 segundos y toma **solo** los archivos con el nombre que pone
 SUNAT (`BOLETAEB01-…zip`, `FACTURAE001-…zip`, o `.xml`). Cualquier otra descarga se ignora, y
