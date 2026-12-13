@@ -360,7 +360,7 @@ function abrirSSE() {
       }, 4000);
     }
   };
-  for (const ev of ['comandas', 'mesas', 'productos', 'turnos', 'impresora']) {
+  for (const ev of ['comandas', 'mesas', 'productos', 'turnos', 'impresora', 'sunat-descarga']) {
     es.addEventListener(ev, (e) => {
       let d = {};
       try {
@@ -374,6 +374,7 @@ function abrirSSE() {
 let recargaPendiente = null;
 function alEvento(ev, d) {
   if (ev === 'impresora') return actualizarTicketera(d);
+  if (ev === 'sunat-descarga') return alDescargarSOL(d);
   if (ev === 'comandas') {
     notificar(d);
     actualizarContadores();
@@ -381,6 +382,28 @@ function alEvento(ev, d) {
   if (S.vista?.escucha?.includes(ev)) {
     clearTimeout(recargaPendiente);
     recargaPendiente = setTimeout(recargarVista, 250);
+  }
+}
+
+// Boleta o factura recién descargada de SOL en la PC del servidor (ver server/descargas.js).
+// La toma la ventana de cobro abierta; si no hay, el navegador de esa PC la vincula con su cobro y la imprime.
+async function alDescargarSOL(d) {
+  if (!S.me || !puede('admin', 'caja')) return;
+  const cobro = S.cobroAbierto?.nodo.isConnected ? S.cobroAbierto : null;
+  const tomar = () => api('POST', `/api/sunat/descargas/${d.token}/tomar`);
+  try {
+    if (cobro?.acepta(d)) {
+      const x = await tomar();
+      toast(`🏛️ ${d.nombre} recibida de Descargas`, 'ok', 3000);
+      return cobro.recibir(x.contenido);
+    }
+    if (!S.config.estaPC) return;
+    await new Promise((r) => setTimeout(r, 1500)); // primero la toma una ventana de cobro abierta, si hay
+    const x = await tomar();
+    toast(`🏛️ ${d.nombre} recibida de Descargas`, 'ok', 3000);
+    await subirXML({ name: x.nombre, base64: x.contenido });
+  } catch (e) {
+    if (!/Otra pantalla/.test(e.message)) toast(e.message, 'error', 6000);
   }
 }
 
@@ -877,8 +900,9 @@ function abrirCobro(comandas, titulo) {
   const pagosValidos = () => pagos.every((p) => p.monto > 0);
   let tipoComprobante = 'nota';
   let xml = null; // { base64, vista } del comprobante emitido en SOL
+  const auto = S.config.descargasSOL; // el servidor detecta solo el ZIP que se descarga de SOL
   const m = abrirModal(`
-    <div class="pila">
+    <div class="pila" id="ventana-cobro">
       <div class="fila entre"><h3>${esc(titulo)}</h3><button class="btn chico" data-x>✕</button></div>
       <div class="suave">${comandas.map((c) => `#${c.numero_dia}`).join(', ')}</div>
       <div class="total-cobro">${dinero(total)}</div>
@@ -888,14 +912,20 @@ function abrirCobro(comandas, titulo) {
           <button type="button" data-comp="sunat">🏛️ Boleta o factura (SUNAT)</button>
         </div></div>
       <div id="bloque-sunat" class="pila oculto">
-        <div class="aviso-suave">1) Emita la boleta o factura en SOL con estos datos. 2) Arrastre aquí el ZIP que descarga
-          (o toque el recuadro para elegirlo). 3) Cobre: se imprime al momento.</div>
+        <div class="aviso-suave">${
+          auto
+            ? '1) Emita la boleta o factura en SOL con estos datos. 2) Descárguela en SOL: aparece aquí sola. 3) Cobre: se imprime al momento.'
+            : '1) Emita la boleta o factura en SOL con estos datos. 2) Arrastre aquí el ZIP que descarga (o toque el recuadro para elegirlo). 3) Cobre: se imprime al momento.'
+        }</div>
         <button type="button" class="btn bloque" id="ver-sunat">📋 Detalle para SOL</button>
         <div id="sunat" class="pila">${detalleSunat(comandas, total)}</div>
         <label class="tarjeta zona-xml" id="zona-cobro">
           <input type="file" accept=".xml,.zip,text/xml,application/xml,application/zip" id="xml-cobro" hidden>
-          <b>⬆️ Arrastre aquí el ZIP o XML de SUNAT</b>
-          <span class="suave peq">o toque para elegirlo</span>
+          ${
+            auto
+              ? '<b class="esperando">⏳ Esperando la descarga de SOL…</b><span class="suave peq">Si no aparece, arrastre aquí el ZIP o toque para elegirlo</span>'
+              : '<b>⬆️ Arrastre aquí el ZIP o XML de SUNAT</b><span class="suave peq">o toque para elegirlo</span>'
+          }
         </label>
         <div id="vista-xml" class="oculto"></div>
       </div>
@@ -951,14 +981,14 @@ function abrirCobro(comandas, titulo) {
     };
   }
 
-  async function cargarXML(archivo) {
-    if (!archivo) return;
+  async function cargarXML(archivo, base64Detectado) {
+    if (!archivo && !base64Detectado) return;
     elegirComprobante('sunat');
     const err = $('[data-err]', m);
     err.textContent = '';
-    if (archivo.size > 700 * 1024) return (err.textContent = 'El archivo es demasiado grande para ser un XML de SUNAT');
+    if (archivo && archivo.size > 700 * 1024) return (err.textContent = 'El archivo es demasiado grande para ser un XML de SUNAT');
     try {
-      const base64 = await leerArchivo(archivo);
+      const base64 = base64Detectado || (await leerArchivo(archivo));
       xml = { base64, vista: await api('POST', '/api/sunat/leer', { contenido: base64, total }) };
       $('#sunat', m).classList.add('oculto'); // ya se emitió: el detalle ya no hace falta
     } catch (e) {
@@ -968,6 +998,12 @@ function abrirCobro(comandas, titulo) {
     mostrarXML();
     actualizarBoton();
   }
+  // la descarga detectada en esta PC entra sola, si es para este cobro (boleta/factura elegida o mismo total)
+  S.cobroAbierto = {
+    nodo: $('#ventana-cobro', m),
+    acepta: (d) => !xml && (tipoComprobante === 'sunat' || Math.abs(d.total - total) < 0.01),
+    recibir: (base64) => cargarXML(null, base64),
+  };
   const input = $('#xml-cobro', m);
   input.onchange = () => {
     cargarXML(input.files[0]);
@@ -2072,11 +2108,13 @@ const leerArchivo = (f) =>
     r.readAsDataURL(f);
   });
 
+/** archivo: File elegido o soltado, o { name, base64 } detectado en Descargas */
 async function subirXML(archivo, cobroId) {
   if (!archivo) return;
   if (archivo.size > 700 * 1024) return toast('El archivo es demasiado grande para ser un XML de SUNAT', 'error');
   try {
-    const r = await api('POST', '/api/sunat/xml', { nombre: archivo.name, contenido: await leerArchivo(archivo), cobro_id: cobroId || null });
+    const contenido = archivo.base64 || (await leerArchivo(archivo));
+    const r = await api('POST', '/api/sunat/xml', { nombre: archivo.name, contenido, cobro_id: cobroId || null });
     r.avisos.forEach((a) => toast(`⚠️ ${a}`, 'error', 7000));
     const nombre = `${r.resumen.tipo.toLowerCase().startsWith('factura') ? 'Factura' : 'Boleta'} ${r.resumen.numero}`;
     if (r.cobro) {
@@ -2129,7 +2167,7 @@ async function vComprobantes(main) {
       <label class="tarjeta zona-xml" id="zona-xml">
         <input type="file" accept=".xml,.zip,text/xml,application/xml,application/zip" id="archivo-xml" hidden>
         <b>⬆️ Subir XML descargado de SUNAT</b>
-        <span class="suave peq">Toque aquí o arrastre el archivo (.xml o .zip). Se vincula solo con su cobro y se imprime.</span>
+        <span class="suave peq">${S.config.descargasSOL ? 'Lo que se descarga de SOL en la PC de caja se sube solo. ' : ''}Toque aquí o arrastre el archivo (.xml o .zip). Se vincula solo con su cobro y se imprime.</span>
       </label>
 
       <h3>Pendientes de comprobante (${r.pendientes.length})</h3>
