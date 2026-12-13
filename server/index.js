@@ -1698,6 +1698,20 @@ app.get(
   })
 );
 
+/** Platos de una venta como en el "Detalle para SOL": iguales (mismo nombre y precio) en una línea */
+function lineasDePlatos(comandas) {
+  const lineas = new Map();
+  for (const c of comandas)
+    for (const it of c.items) {
+      const k = `${it.nombre}|${it.precio}`;
+      const l = lineas.get(k) || { nombre: it.nombre, precio: it.precio, cantidad: 0 };
+      l.cantidad += it.cantidad;
+      lineas.set(k, l);
+    }
+  return [...lineas.values()];
+}
+const platosDeCobro = (d, cobroId) => sunat.compararPlatos(d.items, lineasDePlatos(comandasDeCobro(cobroId)));
+
 const nombreCorto = (d) => `${d.tipo === '01' ? 'factura' : 'boleta'} ${d.serie}-${d.numero}`;
 
 /** Lee el XML o ZIP subido (base64). Error 400 con un mensaje claro si no es una boleta o factura. */
@@ -1733,6 +1747,19 @@ app.post(
     if (CONFIG.ruc && d.emisor.ruc && d.emisor.ruc !== CONFIG.ruc)
       avisos.push(`Es del RUC ${d.emisor.ruc}, distinto al del local (${CONFIG.ruc}).`);
     if (d.fecha !== hoy()) avisos.push(`Fue emitida el ${d.fecha.split('-').reverse().join('/')}, no hoy.`);
+    // platos de la ventana de cobro: [{ nombre, precio, cantidad }]
+    const lineas = Array.isArray(req.body?.lineas)
+      ? req.body.lineas.slice(0, 200).map((l) => ({ nombre: texto(l?.nombre, 120), precio: Number(l?.precio) || 0, cantidad: Number(l?.cantidad) || 0 }))
+      : null;
+    const platos = lineas ? sunat.compararPlatos(d.items, lineas) : null;
+    if (platos && !platos.exacto)
+      avisos.push(
+        platos.coinciden === platos.lineas
+          ? `Los platos de la ${nombreCorto(d)} se parecen a los del cobro, pero no son iguales (cantidad, nombre o platos de más). Revise que sea la boleta correcta.`
+          : platos.coinciden
+            ? `Solo ${platos.coinciden} de ${platos.lineas} plato(s) de la ${nombreCorto(d)} están en este cobro. Revise que sea la boleta correcta.`
+            : `Los platos de la ${nombreCorto(d)} no coinciden con este cobro. Revise que sea la boleta correcta.`
+      );
     const total = Number(req.body?.total);
     return {
       tipo: d.tipo,
@@ -1743,6 +1770,7 @@ app.post(
       items: d.items.length,
       total: d.totales.total,
       coincide: Number.isFinite(total) ? Math.abs(total - d.totales.total) < 0.01 : null,
+      platos,
       avisos,
     };
   })
@@ -1779,8 +1807,17 @@ app.post(
         if (Math.abs(cobro.total - d.totales.total) >= 0.01)
           avisos.push(`El total del comprobante (${d.totales.total.toFixed(2)}) no coincide con el cobro (${cobro.total.toFixed(2)}).`);
       } else {
-        candidatos = sunat.candidatos(d).map((c) => db.prepare(`${SQL_COBRO} WHERE co.id = ?`).get(c.id));
-        if (candidatos.length === 1) [cobro] = candidatos;
+        // mismo total: se ordenan por parecido de los platos (los más parecidos primero)
+        candidatos = sunat
+          .candidatos(d)
+          .map((c) => ({ ...db.prepare(`${SQL_COBRO} WHERE co.id = ?`).get(c.id), platos: platosDeCobro(d, c.id) }))
+          .sort((a, b) => b.platos.puntaje - a.platos.puntaje || a.id - b.id); // empate: primero el más antiguo
+        const exactos = candidatos.filter((c) => c.platos.exacto);
+        // con un solo cobro posible se vincula, salvo que no tenga ningún plato en común: entonces se pregunta
+        if (candidatos.length === 1 && candidatos[0].platos.coinciden) [cobro] = candidatos;
+        else if (exactos.length === 1) [cobro] = exactos; // varios con el mismo total, uno solo con los mismos platos
+        if (cobro?.platos && !cobro.platos.exacto)
+          avisos.push(`Los platos de la ${nombreCorto(d)} no son los mismos del cobro de ${cobro.lugar || 'la venta'}. Revise que sea la boleta correcta.`);
       }
       if (cobro) sunat.vincular(comp.id, cobro.id);
     }
