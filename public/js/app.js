@@ -557,6 +557,10 @@ function renderShell() {
   try {
     colapsado = localStorage.getItem('lateral') === 'colapsado';
   } catch {}
+  const NI_LABEL = { mesas: 'Salón', comandas: 'Pedidos', tickets: 'Cocina', comprobantes: 'SUNAT', carta: 'Carta', reporte: 'Reportes', admin: 'Config' };
+  const niTabs = tabsDelUsuario();
+  const niVis = niTabs.length <= 4 ? niTabs : niTabs.slice(0, 4);
+  const niOver = niTabs.length <= 4 ? [] : niTabs.slice(4);
   $('#app').innerHTML = `
     <div class="app${colapsado ? ' colapsado' : ''}">
       <aside class="lateral">
@@ -590,6 +594,11 @@ function renderShell() {
         </header>
         <main id="vista"></main>
       </div>
+      <nav class="nav-inferior" id="nav-inferior">
+        ${niVis.map((id) => `<a href="#/${id}" data-tab="${id}" class="ni-btn" title="${esc(TAB_INFO[id][0])}">${svg(TAB_INFO[id][2], 22)}<span>${esc(NI_LABEL[id] || TAB_INFO[id][0])}</span>${id === 'tickets' ? '<span class="contador oculto"></span>' : ''}</a>`).join('')}
+        ${niOver.length ? `<button class="ni-btn" data-accion="nav-inf-mas" aria-label="Más" id="ni-mas">${svg('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>', 22)}<span>Más</span></button>` : ''}
+      </nav>
+      ${niOver.length ? `<div class="ni-sheet oculto" id="ni-sheet"><div class="ni-sheet-fondo" data-accion="nav-inf-mas"></div><div class="ni-sheet-panel"><div class="ni-sheet-titulo">Más opciones</div>${niOver.map((id) => `<a href="#/${id}" data-tab="${id}" class="ni-sheet-item">${svg(TAB_INFO[id][2], 22)}<span>${esc(TAB_INFO[id][0])}</span>${id === 'tickets' ? '<span class="contador oculto"></span>' : ''}</a>`).join('')}</div></div>` : ''}
     </div>`;
   clearInterval(S.reloj);
   const tic = () => {
@@ -642,6 +651,13 @@ async function navegar() {
   }
   const tabActivo = { comanda: 'comandas', nueva: 'comandas', editar: 'comandas' }[r.nombre] || r.nombre;
   $$('.nav a').forEach((a) => a.classList.toggle('activo', a.dataset.tab === tabActivo));
+  $$('#nav-inferior .ni-btn[data-tab]').forEach((a) => a.classList.toggle('activo', a.dataset.tab === tabActivo));
+  const niMas = $('#ni-mas');
+  if (niMas) {
+    const niVisible = new Set($$('#nav-inferior .ni-btn[data-tab]').map((a) => a.dataset.tab));
+    niMas.classList.toggle('activo', !niVisible.has(tabActivo));
+  }
+  $('#ni-sheet')?.classList.add('oculto');
   $('.app')?.classList.remove('abierto');
   const titulo = $('#titulo-vista');
   if (titulo) titulo.textContent = TAB_INFO[tabActivo]?.[0] || '';
@@ -1081,6 +1097,14 @@ const ACCIONES = {
     } catch {}
   },
   'menu-movil': () => $('.app').classList.toggle('abierto'),
+  'nav-inf-mas': () => {
+    const sheet = $('#ni-sheet');
+    if (!sheet) return;
+    const r = rutaActual();
+    const tabActivo = { comanda: 'comandas', nueva: 'comandas', editar: 'comandas' }[r.nombre] || r.nombre;
+    $$('#ni-sheet .ni-sheet-item').forEach((a) => a.classList.toggle('activo', a.dataset.tab === tabActivo));
+    sheet.classList.toggle('oculto');
+  },
   'menu-usuario': () => {
     const t = S.me.turno;
     const m = abrirModal(`
@@ -2547,23 +2571,15 @@ function enlazarAgotadas(cont, fecha, despues) {
 async function vCarta(main) {
   const admin = puede('admin');
   const puedeAgotar = puede('admin', 'cocina', 'caja');
-  const carta = await api('GET', `/api/carta${admin ? '?completo=1' : ''}`);
+  const carta = await api('GET', '/api/carta');
   const f = S.filtroCarta || 'todas';
   const todos = [...(carta.sopas || []), ...(carta.refrescos || []), ...carta.menu, ...carta.extras, ...(carta.bebidas || [])];
   const lista = todos.filter((p) => f === 'todas' || p.tipo === f);
   const delDia = carta.guarniciones.filter((g) => g.activo && g.del_dia);
   const aEleccion = delDia.map((g) => (g.agotada ? `${g.nombre} (agotada)` : g.nombre));
-  const menuHoy = carta.sopa ? carta.menu.filter((p) => p.activo && p.en_carta).length : 0;
-  const extrasActivos = carta.extras.filter((p) => p.activo).length;
-  const bebidasActivos = (carta.bebidas || []).filter((p) => p.activo).length;
-  // Estado: sopa / segundo variable = "sale hoy"; segundo fijo, extras y bebidas = activo
-  const delDiaMenu = (p) => p.tipo === 'menu' && p.menu_rol !== 'fijo';
-  const encendido = (p) => (delDiaMenu(p) ? p.en_carta && p.activo : p.activo);
-  const interruptor = (p) =>
-    admin
-      ? `<button class="interruptor ${encendido(p) ? 'on' : ''}" data-estado-plato="${p.id}" role="switch" aria-checked="${encendido(p) ? 'true' : 'false'}"
-           aria-label="${delDiaMenu(p) ? 'Sale hoy' : 'Activo'}: ${esc(p.nombre)}"></button>`
-      : '';
+  const menuHoy = carta.menu.length;
+  const extrasActivos = carta.extras.length;
+  const bebidasActivos = (carta.bebidas || []).length;
   const guarnicion = (p) =>
     p.tipo === 'bebidas' || p.menu_rol === 'sopa' || p.menu_rol === 'refresco'
       ? '<span class="suave">—</span>'
@@ -2571,12 +2587,11 @@ async function vCarta(main) {
         ? `${p.guarnicion_base ? esc(p.guarnicion_base) : '—'}<div class="suave peq">${p.con_eleccion ? '+ 1 a elección (sin costo)' : 'cambiable'}</div>`
         : '<span class="suave">Sin guarnición</span>';
   const fila = (p) => `
-    <tr data-buscar="${esc((p.nombre + ' ' + p.categoria + ' ' + p.descripcion).toLowerCase())}" class="${encendido(p) ? '' : 'apagado'}">
+    <tr data-buscar="${esc((p.nombre + ' ' + p.categoria + ' ' + p.descripcion).toLowerCase())}">
       <td><b>${esc(p.nombre)}</b>${p.descripcion ? `<div class="suave peq recorte">${esc(p.descripcion)}</div>` : ''}</td>
       <td>${p.tipo === 'menu' ? `Menú · ${ROL_MENU[p.menu_rol]}` : p.tipo === 'bebidas' ? 'Bebidas' : 'Extras'}<div class="suave peq">${esc(p.categoria)}</div></td>
       <td>${guarnicion(p)}</td>
       <td class="num precio">${p.tipo === 'menu' ? '<span class="suave">—</span>' : p.precio > 0 ? dinero(p.precio) : '<span class="suave">Sin precio</span>'}</td>
-      ${admin ? `<td>${interruptor(p)}</td>` : ''}
       <td>${
         puedeAgotar
           ? `<button class="insignia ${p.disponible ? 'si' : 'no'}" data-accion="disponible" data-id="${p.id}" data-v="${p.disponible ? 0 : 1}" title="Tocar para cambiar">${p.disponible ? 'Disponible' : 'Agotado'}</button>`
@@ -2598,7 +2613,7 @@ async function vCarta(main) {
             : ''
         }
       </div>
-      <div class="fila envolver">
+      <div class="fila envolver solo-desktop">
         ${tarjetaCarta('menu', 'Menú del día', carta.sopa ? `${dinero(carta.precio_menu)} · ${esc(carta.sopa.nombre)}${carta.refresco ? ` + ${esc(carta.refresco.nombre)}` : ''} + ${menuHoy} segundos` : 'Hoy sin menú (falta la sopa)')}
         ${tarjetaCarta('extra', 'Extras', `${extrasActivos} platos activos · carta fija`)}
         ${tarjetaCarta('bebidas', 'Bebidas', `${bebidasActivos} bebidas activas · carta fija`)}
@@ -2608,19 +2623,17 @@ async function vCarta(main) {
         puedeAgotar
           ? `<div class="tarjeta"><div class="fila entre envolver"><b>🥗 Guarniciones de hoy</b>
                <small class="suave">Toque una para marcarla agotada hoy (mañana vuelve a estar disponible)</small></div>
-             <div class="opciones" style="margin-top:8px">${chipsAgotadas(carta.guarniciones)}</div></div>`
+             <div class="opciones" style="margin-top:8px">${chipsAgotadas(carta.guarniciones.filter((g) => g.del_dia))}</div></div>`
           : ''
       }
-      <div class="fila entre envolver">
-        <div class="segmento compacto">${[['todas', 'Todas'], ['menu', 'Menú del día'], ['extra', 'Extras'], ['bebidas', 'Bebidas']]
-          .map(([v, t]) => `<button class="${f === v ? 'activo' : ''}" data-chip="fc" data-v="${v}">${t}</button>`)
-          .join('')}</div>
-        <input class="entrada" id="buscar" type="search" placeholder="🔎 Buscar plato…" autocomplete="off" style="max-width:280px">
-      </div>
+      <div class="segmento compacto solo-mobile">${[['todas', 'Todas'], ['menu', 'Menú del día'], ['extra', 'Extras'], ['bebidas', 'Bebidas']]
+        .map(([v, t]) => `<button class="${f === v ? 'activo' : ''}" data-chip="fc" data-v="${v}">${t}</button>`)
+        .join('')}</div>
+      <input class="entrada" id="buscar" type="search" placeholder="🔎 Buscar plato…" autocomplete="off" style="max-width:280px">
       <div class="tarjeta tabla-wrap" style="padding:0">
         <table class="tabla-carta">
           <thead><tr><th>Plato</th><th>Carta / Categoría</th><th>Guarnición</th><th class="num">Precio</th>
-            ${admin ? '<th>Estado</th>' : ''}<th>Agotado</th>${admin ? '<th>Acciones</th>' : ''}</tr></thead>
+            <th>Agotado</th>${admin ? '<th>Acciones</th>' : ''}</tr></thead>
           <tbody>${lista.map(fila).join('') || `<tr><td colspan="7" class="vacio">Sin platos.</td></tr>`}</tbody>
         </table>
       </div>
@@ -2641,22 +2654,6 @@ async function vCarta(main) {
   $('#planificar', main).onclick = () => ((S.adminTab = 'carta'), ir('#/admin'));
   $('#guarniciones', main).onclick = () => ((S.adminTab = 'guarniciones'), ir('#/admin'));
   $$('[data-editar-plato]', main).forEach((x) => (x.onclick = () => formularioPlato(buscar(x.dataset.editarPlato))));
-  $$('[data-estado-plato]', main).forEach(
-    (x) =>
-      (x.onclick = async () => {
-        const p = buscar(x.dataset.estadoPlato);
-        try {
-          if (delDiaMenu(p)) {
-            // un plato de menú inactivo se reactiva al sacarlo hoy
-            if (!p.activo) await api('PUT', `/api/productos/${p.id}`, { ...p, activo: true });
-            await api('POST', '/api/carta/menu', { producto_id: p.id, incluir: !encendido(p) });
-          } else await api('PUT', `/api/productos/${p.id}`, { ...p, activo: !p.activo });
-          recargarVista();
-        } catch (e) {
-          toast(e.message, 'error');
-        }
-      })
-  );
 }
 
 // ---------- Reporte del día ----------
@@ -2887,6 +2884,7 @@ async function formularioPlato(p, { tipo, fecha } = {}) {
     { n: 'con_eleccion', l: 'Lleva una guarnición a elección', t: 'check', def: tipo !== 'bebidas', ayuda: 'Ej: picante de lisas, kapchi… (las que se ofrecen ese día)' },
     { n: 'categoria', l: 'Categoría (para ordenar la carta)', lista: categorias, def: tipo === 'bebidas' ? 'Bebidas' : tipo === 'extra' ? 'Fondos' : 'Menú del día' },
     { n: 'descripcion', l: 'Descripción (opcional)' },
+    ...(p ? [{ n: 'activo', l: 'Activo (visible en la carta)', t: 'check', ayuda: 'Desactiva para ocultar el plato sin eliminarlo.' }] : []),
   ];
   const f = formulario({
     titulo: p ? `Editar: ${p.nombre}` : 'Nuevo plato',
@@ -3013,8 +3011,6 @@ async function adminCarta(cont) {
           .filter((g) => g.activo)
           .map((g) => `<button class="chip ${g.del_dia ? 'activo' : ''}" data-guar="${g.id}" data-v="${g.del_dia ? 0 : 1}">${g.del_dia ? '✓ ' : ''}${esc(g.nombre)}</button>`)
           .join('')}</div>
-        <div class="etiqueta-campo" style="margin-top:14px">¿Se acabó alguna este día? Tóquela para marcarla agotada (solo por este día)</div>
-        <div class="opciones">${chipsAgotadas(carta.guarniciones)}</div>
         <form class="fila" id="form-guar" style="margin-top:10px"><input class="entrada crecer" name="nombre" placeholder="Nueva guarnición…" autocomplete="off"><button class="btn chico">Agregar</button></form>
       </div>
 
@@ -3093,7 +3089,6 @@ async function adminCarta(cont) {
   // Botón quitar segundo variable
   $$('[data-menu]', cont).forEach((x) => (x.onclick = () => alternarMenu(Number(x.dataset.menu), x.dataset.v === '1')));
 
-  enlazarAgotadas(cont, fecha, recargar);
   $$('[data-guar]', cont).forEach(
     (x) =>
       (x.onclick = async () => {
