@@ -458,6 +458,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .mesa-p.libre { background: #16a34a; border-color: #15803d; }
 .mesa-p.ocupada { background: #ef4444; border-color: #dc2626; }
 .mesa-p.cobrar { background: #f59e0b; border-color: #d97706; }
+.mesa-p.f-redonda { border-radius: 50%; }
+.mesa-p.f-cuadrada { border-radius: 6px; }
 .uniendo .mesa-p { opacity: .55; }
 .uniendo .mesa-p.sel { opacity: 1; outline: 3px solid #0f766e; outline-offset: 3px; }
 .union { border: 2px dashed #0f766e; border-radius: 12px; background: #0f766e14; z-index: 1; pointer-events: none; }

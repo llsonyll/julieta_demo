@@ -404,15 +404,54 @@ function validarMesa(b) {
   return { numero, capacidad, piso, zona, forma, activa: b.activa === undefined ? 1 : bool(b.activa) };
 }
 
+// Ubicación de una mesa nueva (o reactivada) en un espacio libre de su nivel, sin encimarse
+const tamanoMesa = (piso, forma) => {
+  const ref = db.prepare('SELECT ancho, alto FROM mesas WHERE piso = ? AND activa = 1 ORDER BY id LIMIT 1').get(piso);
+  const largo = ref ? Math.max(ref.ancho, ref.alto) : 20;
+  const corto = ref ? Math.min(ref.ancho, ref.alto) : 15;
+  return forma === 'rectangular' ? { ancho: largo, alto: corto } : { ancho: corto, alto: corto };
+};
+function obstaculos(piso, excluirId) {
+  return [
+    ...db.prepare('SELECT x, y, ancho, alto FROM mesas WHERE piso = ? AND activa = 1 AND id <> ?').all(piso, excluirId || 0),
+    ...db.prepare('SELECT x, y, ancho, alto FROM plano_elementos WHERE piso = ?').all(piso),
+  ];
+}
+const MARGEN = 2;
+const choca = (a, otros) =>
+  otros.some((o) => a.x < o.x + o.ancho + MARGEN && o.x < a.x + a.ancho + MARGEN && a.y < o.y + o.alto + MARGEN && o.y < a.y + a.alto + MARGEN);
+function posicionLibre(piso, ancho, alto, excluirId) {
+  const otros = obstaculos(piso, excluirId);
+  const fondo = Math.max(0, ...otros.map((o) => o.y + o.alto));
+  for (let y = MARGEN; y <= fondo; y++)
+    for (let x = MARGEN; x <= 100 - ancho - MARGEN; x++) if (!choca({ x, y, ancho, alto }, otros)) return { x, y };
+  return { x: MARGEN, y: Math.min(300 - alto, fondo + MARGEN + 1) }; // sin espacio: debajo de todo
+}
+
+// Una mesa no se puede quitar mientras tenga pedidos sin cobrar o esté unida a otras
+function puedeQuitarse(id) {
+  const m = db.prepare('SELECT numero, unida_a FROM mesas WHERE id = ?').get(id);
+  const abiertas = db.prepare("SELECT COUNT(*) AS n FROM comandas WHERE mesa_id = ? AND pagada = 0 AND estado <> 'cancelado'").get(id).n;
+  if (abiertas) fail(409, `La mesa ${m.numero} tiene ${abiertas === 1 ? 'un pedido' : `${abiertas} pedidos`} sin cobrar. Cóbrelo o anúlelo antes de quitarla.`);
+  if (m.unida_a || db.prepare('SELECT 1 FROM mesas WHERE unida_a = ?').get(id))
+    fail(409, `La mesa ${m.numero} está unida a otras (${etiquetaGrupo(m.unida_a || id)}). Sepárelas antes de quitarla.`);
+}
+const numeroOcupado = (numero, id = 0) => {
+  const otra = db.prepare('SELECT activa FROM mesas WHERE numero = ? AND id <> ?').get(numero, id);
+  if (otra) fail(409, otra.activa ? 'Ya existe una mesa con ese número' : `La mesa ${numero} está retirada: reactívela en Configuración → Mesas`);
+};
+
 app.post(
   '/api/mesas',
   rol('admin'),
   ruta((req) => {
     const m = validarMesa(req.body);
-    if (db.prepare('SELECT 1 FROM mesas WHERE numero = ?').get(m.numero)) fail(409, 'Ya existe una mesa con ese número');
+    numeroOcupado(m.numero);
+    const { ancho, alto } = tamanoMesa(m.piso, m.forma);
+    const { x, y } = posicionLibre(m.piso, ancho, alto);
     const id = db
-      .prepare('INSERT INTO mesas (numero, capacidad, piso, zona, forma, activa) VALUES (?,?,?,?,?,?)')
-      .run(m.numero, m.capacidad, m.piso, m.zona, m.forma, m.activa).lastInsertRowid;
+      .prepare('INSERT INTO mesas (numero, capacidad, piso, zona, forma, activa, x, y, ancho, alto) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .run(m.numero, m.capacidad, m.piso, m.zona, m.forma, m.activa, x, y, ancho, alto).lastInsertRowid;
     emitir('mesas');
     return db.prepare('SELECT * FROM mesas WHERE id = ?').get(id);
   })
@@ -423,12 +462,31 @@ app.put(
   rol('admin'),
   ruta((req) => {
     const id = Number(req.params.id);
-    if (!db.prepare('SELECT 1 FROM mesas WHERE id = ?').get(id)) fail(404, 'Mesa no encontrada');
-    const m = validarMesa(req.body);
-    if (db.prepare('SELECT 1 FROM mesas WHERE numero = ? AND id <> ?').get(m.numero, id)) fail(409, 'Ya existe una mesa con ese número');
-    db.prepare('UPDATE mesas SET numero=?, capacidad=?, piso=?, zona=?, forma=?, activa=? WHERE id=?').run(
-      m.numero, m.capacidad, m.piso, m.zona, m.forma, m.activa, id
+    const actual = db.prepare('SELECT * FROM mesas WHERE id = ?').get(id);
+    if (!actual) fail(404, 'Mesa no encontrada');
+    // lo que no se envía se conserva (el formulario del plano no manda nivel ni zona)
+    const m = validarMesa({ ...actual, ...req.body });
+    numeroOcupado(m.numero, id);
+    if (actual.activa && !m.activa) puedeQuitarse(id);
+    if (m.piso !== actual.piso && (actual.unida_a || db.prepare('SELECT 1 FROM mesas WHERE unida_a = ?').get(id)))
+      fail(409, 'Separe las mesas unidas antes de cambiarla de nivel');
+    let { x, y, ancho, alto } = actual;
+    // al cambiar de forma: redonda/cuadrada son de lados iguales; rectangular, más larga que ancha
+    if (m.forma !== actual.forma) {
+      const corto = Math.min(ancho, alto);
+      if (m.forma === 'rectangular') [ancho, alto] = ancho >= alto ? [corto * 1.3, corto] : [corto, corto * 1.3];
+      else ancho = alto = corto;
+      ancho = Math.round(ancho * 10) / 10;
+      alto = Math.round(alto * 10) / 10;
+      x = Math.min(x, 100 - ancho);
+    }
+    // si vuelve al plano (reactivada o en otro nivel) y su lugar está ocupado, se busca uno libre
+    if (m.activa && (!actual.activa || m.piso !== actual.piso) && choca({ x, y, ancho, alto }, obstaculos(m.piso, id)))
+      ({ x, y } = posicionLibre(m.piso, ancho, alto, id));
+    db.prepare('UPDATE mesas SET numero=?, capacidad=?, piso=?, zona=?, forma=?, activa=?, x=?, y=?, ancho=?, alto=? WHERE id=?').run(
+      m.numero, m.capacidad, m.piso, m.zona, m.forma, m.activa, x, y, ancho, alto, id
     );
+    if (m.numero !== actual.numero) refrescarEtiquetas(actual.unida_a || id);
     emitir('mesas');
     return db.prepare('SELECT * FROM mesas WHERE id = ?').get(id);
   })
@@ -505,18 +563,20 @@ app.put(
   })
 );
 
+// Quitar mesa: con historial se retira (deja el plano, sus ventas siguen en los reportes); sin historial se borra
 app.delete(
   '/api/mesas/:id',
   rol('admin'),
   ruta((req) => {
     const id = Number(req.params.id);
-    if (db.prepare('SELECT 1 FROM comandas WHERE mesa_id = ? LIMIT 1').get(id)) {
+    if (!db.prepare('SELECT 1 FROM mesas WHERE id = ?').get(id)) fail(404, 'Mesa no encontrada');
+    puedeQuitarse(id);
+    if (db.prepare('SELECT 1 FROM comandas WHERE mesa_id = ? LIMIT 1').get(id) || db.prepare('SELECT 1 FROM atenciones WHERE mesa_id = ? LIMIT 1').get(id)) {
       db.prepare('UPDATE mesas SET activa = 0 WHERE id = ?').run(id);
       emitir('mesas');
-      return { ok: true, desactivada: true };
+      return { ok: true, retirada: true, desactivada: true };
     }
     db.prepare('DELETE FROM mesas WHERE id = ?').run(id);
-    db.prepare('UPDATE mesas SET unida_a = NULL WHERE unida_a = ?').run(id);
     emitir('mesas');
     return { ok: true };
   })
