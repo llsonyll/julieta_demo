@@ -1031,6 +1031,29 @@ function prepararItems(itemsBody, tipoComanda) {
   const sopa = unicoDelDia(hoy(), 'sopa');
   const refresco = unicoDelDia(hoy(), 'refresco');
   const items = itemsBody.map((it) => {
+    // Segundo pendiente: menú anotado pero el cliente aún no eligió el segundo
+    if (it.segundo_pendiente) {
+      if (!sopa) fail(400, 'Hoy no hay menú (falta elegir la sopa del día)');
+      if (!precioMenu()) fail(400, 'Falta poner el precio del menú (Gestión → Carta del día)');
+      const cantidad = Math.max(1, Math.min(99, parseInt(it.cantidad, 10) || 1));
+      return {
+        producto_id: null,
+        nombre: 'Menú: (segundo pendiente)',
+        tipo: 'menu',
+        precio: precioMenu(),
+        sopa: sopa.nombre,
+        refresco: refresco ? refresco.nombre : '',
+        cantidad,
+        nota: texto(it.nota, 150),
+        disponible: 1,
+        guarnicion_base_id: null,
+        guarnicion_base: '',
+        guarnicion_defecto: '',
+        guarnicion_eleccion_id: null,
+        guarnicion_eleccion: '',
+        ...llevarYEnvase(it, tipoComanda),
+      };
+    }
     const p = getP.get(Number(it.producto_id));
     if (!p || !p.activo) fail(400, 'Uno de los platos ya no existe');
     const cantidad = Math.max(1, Math.min(99, parseInt(it.cantidad, 10) || 1));
@@ -1216,6 +1239,8 @@ app.post(
     const items = prepararItems(req.body.items, cab.tipo);
     const agotado = items.find((i) => !i.disponible);
     if (agotado) fail(400, `"${agotado.nombre}" está agotado`);
+    if (req.body.enviar && items.some((it) => it.tipo === 'menu' && !it.producto_id))
+      fail(400, 'Elija el segundo de todos los menús antes de enviar a cocina');
     const mozoId = req.user.id;
     const id = tx(() => {
       const fecha = hoy();
@@ -1248,6 +1273,8 @@ app.put(
     if (!editable) fail(400, 'Solo se pueden editar comandas que aún no se enviaron a cocina');
     const cab = validarCabecera(req.body);
     const items = prepararItems(req.body.items, cab.tipo);
+    if (req.body.enviar && items.some((it) => it.tipo === 'menu' && !it.producto_id))
+      fail(400, 'Elija el segundo de todos los menús antes de enviar a cocina');
     tx(() => {
       const actual = db.prepare('SELECT * FROM atenciones WHERE id = ?').get(c.atencion_id);
       const atencionId = elegirAtencion(cab, req.body, actual);
