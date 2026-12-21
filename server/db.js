@@ -406,6 +406,9 @@ tx(() => {
   // comandas para llevar anteriores: todos sus platos eran para llevar (sin envase cobrado)
   if (nueva) db.exec("UPDATE comanda_items SET para_llevar = 1 WHERE comanda_id IN (SELECT id FROM comandas WHERE tipo = 'llevar')");
 }
+agregarColumna('comanda_items', 'entregado', 'INTEGER NOT NULL DEFAULT 0');
+// comandas ya entregadas: sus platos se marcan como entregados
+db.exec("UPDATE comanda_items SET entregado = 1 WHERE comanda_id IN (SELECT id FROM comandas WHERE estado = 'entregado')");
 
 // ---------- ingreso con PIN ----------
 // password_hash queda sin uso (antes se ingresaba con contraseña).
