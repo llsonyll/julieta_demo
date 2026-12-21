@@ -1279,10 +1279,38 @@ app.post(
     if (nuevo === 'cancelado' && c.cobrado > 0) fail(400, 'Anule primero el cobro');
     tx(() => {
       registrarEstado(c.id, nuevo, req.user.id);
+      if (nuevo === 'entregado')
+        db.prepare("UPDATE comanda_items SET entregado = 1 WHERE comanda_id = ? AND tipo != 'envase'").run(c.id);
       actualizarAtencion(c.atencion_id);
     });
     notificarComanda(c.id, 'estado');
     if (nuevo === 'cancelado') impresora.descartarPendientes('comanda', c.id);
+    ticketsAutomaticos(c.id);
+    return obtenerComanda(c.id, true);
+  })
+);
+
+app.post(
+  '/api/comandas/:id/items/:itemId/entregado',
+  rol('admin', 'mozo', 'caja'),
+  ruta((req) => {
+    const c = comandaVisible(req);
+    if (!EN_COCINA.includes(c.estado)) fail(400, 'La comanda no está en cocina');
+    const itemId = Number(req.params.itemId);
+    const item = c.items.find((i) => i.id === itemId && i.tipo !== 'envase');
+    if (!item) fail(404, 'Plato no encontrado en la comanda');
+    const entregado = bool(req.body.entregado ?? 1);
+    tx(() => {
+      db.prepare('UPDATE comanda_items SET entregado = ? WHERE id = ?').run(entregado, itemId);
+      const { pendientes } = db
+        .prepare("SELECT COUNT(*) AS pendientes FROM comanda_items WHERE comanda_id = ? AND tipo != 'envase' AND entregado = 0")
+        .get(c.id);
+      if (pendientes === 0) {
+        registrarEstado(c.id, 'entregado', req.user.id);
+        actualizarAtencion(c.atencion_id);
+      }
+    });
+    notificarComanda(c.id, 'estado');
     ticketsAutomaticos(c.id);
     return obtenerComanda(c.id, true);
   })

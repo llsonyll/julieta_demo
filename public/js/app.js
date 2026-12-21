@@ -914,6 +914,7 @@ function abrirCobro(comandas, titulo) {
         <div class="segmento" id="tipo-comprobante">
           <button type="button" data-comp="nota" class="activo">🧾 Nota de venta</button>
           <button type="button" data-comp="sunat">🏛️ Boleta o factura (SUNAT)</button>
+          <button type="button" data-comp="ninguno">🚫 Sin comprobante</button>
         </div></div>
       <div id="bloque-sunat" class="pila oculto">
         <div class="aviso-suave">${
@@ -951,6 +952,8 @@ function abrirCobro(comandas, titulo) {
     b.textContent =
       tipoComprobante === 'nota'
         ? '💵 Cobrar e imprimir nota de venta'
+        : tipoComprobante === 'ninguno'
+        ? '💵 Cobrar (sin imprimir)'
         : !xml
         ? '💵 Cobrar sin comprobante (subir el XML después)'
         : xml.vista.coincide === false
@@ -1082,11 +1085,12 @@ function abrirCobro(comandas, titulo) {
 
   $('#cobrar', m).onclick = async (e) => {
     const sunat = tipoComprobante === 'sunat';
+    const ninguno = tipoComprobante === 'ninguno';
     if (sunat && xml?.vista.coincide === false && !(await confirmarEnCobro())) return;
     if (!pagosValidos()) return ($('[data-err]', m).textContent = 'Revise los montos de cada forma de pago');
     const metodo = pagos.length > 1 ? 'Mixto' : pagos[0].metodo;
     e.target.disabled = true;
-    const imprime = !sunat || xml; // sin XML no se imprime nada todavía
+    const imprime = !sunat && !ninguno || (sunat && xml); // sin XML no se imprime nada todavía
     const ventana = imprime && !usaTicketeraCaja() ? prepararVentana() : null;
     try {
       const cobro = await api('POST', '/api/cobros', {
@@ -1102,6 +1106,8 @@ function abrirCobro(comandas, titulo) {
         imprimirSunat(cobro.sunat_id, ventana);
       } else if (sunat) {
         toast(`Cobro registrado (${metodo}). Suba el XML en Comprobantes SUNAT cuando lo tenga.`, 'ok', 6000);
+      } else if (ninguno) {
+        toast(`Cobro registrado (${metodo})`, 'ok');
       } else {
         toast(`Cobro registrado (${metodo})`, 'ok');
         if (usaTicketeraCaja()) aTicketera('/api/imprimir/comprobante', { cobro_id: cobro.id }, 'Nota de venta enviada a la ticketera');
@@ -1282,6 +1288,17 @@ const ACCIONES = {
       toast(e.message, 'error');
     }
   },
+  'entregar-item': async (el) => {
+    const entregado = !el.classList.contains('entregado');
+    el.disabled = true;
+    try {
+      await api('POST', `/api/comandas/${el.dataset.id}/items/${el.dataset.item}/entregado`, { entregado: entregado ? 1 : 0 });
+      recargarVista();
+    } catch (e) {
+      toast(e.message, 'error');
+      el.disabled = false;
+    }
+  },
   volver: () => (history.length > 1 ? history.back() : ir('#/comandas')),
 };
 
@@ -1324,10 +1341,14 @@ const resumenLlevar = (c) => {
   const n = llevarEnMesa(c);
   return n ? `<span class="etiqueta llevar">🥡 ${n} PARA LLEVAR</span>` : '';
 };
-/** enMesa: marca los platos para llevar de una comanda de mesa */
-const lineaItem = (i, enMesa) => {
+/** enMesa: marca los platos para llevar de una comanda de mesa. enCocina: muestra botón de entrega por ítem */
+const lineaItem = (i, enMesa, enCocina) => {
   const g = detalleGuarnicion(i);
-  return `<li class="${enMesa && i.para_llevar ? 'item-llevar' : ''}">${i.cantidad}× ${esc(i.nombre)}${enMesa && i.para_llevar ? ` ${ETIQUETA_LLEVAR}` : ''}${g ? `<div class="guar">${g}</div>` : ''}${i.nota ? `<div class="guar nota-item">📝 ${esc(i.nota)}</div>` : ''}</li>`;
+  const btnEntregar = enCocina && puede('admin', 'mozo', 'caja')
+    ? `<button class="btn-entregar${i.entregado ? ' entregado' : ''}" data-accion="entregar-item" data-id="${i.comanda_id}" data-item="${i.id}" title="${i.entregado ? 'Desmarcar' : 'Marcar entregado'}">✓</button>`
+    : '';
+  const clases = [enMesa && i.para_llevar ? 'item-llevar' : '', i.entregado && enCocina ? 'item-entregado' : ''].filter(Boolean).join(' ');
+  return `<li class="${clases}">${btnEntregar}${i.cantidad}× ${esc(i.nombre)}${enMesa && i.para_llevar ? ` ${ETIQUETA_LLEVAR}` : ''}${g ? `<div class="guar">${g}</div>` : ''}${i.nota ? `<div class="guar nota-item">📝 ${esc(i.nota)}</div>` : ''}</li>`;
 };
 
 function botonesComanda(c) {
@@ -1338,7 +1359,7 @@ function botonesComanda(c) {
     if (!c.cobrado) b.push(`<button class="btn chico" data-accion="editar-comanda" data-id="${c.id}">✏️ Editar</button>`);
     b.push(btn('enviado_cocina', '🍳 Enviar a cocina', 'primario'));
   }
-  if (EN_COCINA.includes(c.estado) && puede('admin', 'mozo', 'caja')) b.push(btn('entregado', '🍽️ Entregado', 'ok'));
+  if (EN_COCINA.includes(c.estado) && puede('admin', 'mozo', 'caja')) b.push(btn('entregado', '🍽️ Todo entregado', 'ok'));
   if (puede('admin', 'caja') && !c.pagada && c.estado !== 'cancelado')
     b.push(`<button class="btn chico acento" data-accion="cobrar" data-id="${c.id}">💵 Cobrar</button>`);
   return b.join('');
@@ -1360,7 +1381,7 @@ function tarjetaComanda(c) {
         <span class="suave peq">· ${esc(c.mozo_nombre || '')} · ${hora(c.creado_en)}</span>
         ${etiquetaPago(c)}
         ${pendienteTicket ? '<span class="etiqueta llevar">🖨️ TICKET PENDIENTE</span>' : ''}</div>
-      <ul class="items">${c.items.filter(esPlato).map((i) => lineaItem(i, c.tipo === 'local')).join('')}</ul>
+      <ul class="items">${c.items.filter(esPlato).map((i) => lineaItem(i, c.tipo === 'local', EN_COCINA.includes(c.estado))).join('')}</ul>
       ${c.nota ? `<div class="nota">📝 ${esc(c.nota)}</div>` : ''}
       <div class="fila entre" style="margin-top:6px"><b>${dinero(c.total)}</b></div>
       <div class="acciones">${botonesComanda(c)}</div>
@@ -1484,7 +1505,10 @@ async function vComandaDetalle(main, r) {
               const g = detalleGuarnicion(i);
               const parcial = i.cobrado > 0 && i.cobrado < i.cantidad ? ` <span class="etiqueta llevar">${i.cobrado}/${i.cantidad} COBRADO</span>` : '';
               const llevar = c.tipo === 'local' && i.para_llevar && esPlato(i) ? ` ${ETIQUETA_LLEVAR}` : '';
-              return `<tr><td><b>${i.cantidad}</b></td><td>${esc(i.nombre)}${i.tipo === 'menu' ? ' <span class="etiqueta">MENÚ</span>' : ''}${llevar}${parcial}
+              const btnDet = EN_COCINA.includes(c.estado) && esPlato(i) && puede('admin', 'mozo', 'caja') && !soloCocina()
+                ? `<button class="btn-entregar${i.entregado ? ' entregado' : ''}" data-accion="entregar-item" data-id="${i.comanda_id}" data-item="${i.id}" title="${i.entregado ? 'Desmarcar' : 'Marcar entregado'}">✓</button> `
+                : '';
+              return `<tr><td><b>${i.cantidad}</b></td><td>${btnDet}${esc(i.nombre)}${i.tipo === 'menu' ? ' <span class="etiqueta">MENÚ</span>' : ''}${llevar}${parcial}
                 ${g ? `<div class="guar">${g}</div>` : ''}${i.nota ? `<div class="nota">${esc(i.nota)}</div>` : ''}</td>
                 <td class="num">${dinero(i.precio)}</td><td class="num">${dinero(i.precio * i.cantidad)}</td></tr>`;
             })
