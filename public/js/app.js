@@ -1486,8 +1486,8 @@ async function vComandaDetalle(main, r) {
       (EN_COCINA.includes(c.estado) && puede('caja', 'admin')));
   if (puedeCancelar)
     acciones.push(`<button class="btn chico peligro" data-accion="estado" data-id="${c.id}" data-estado="cancelado">Cancelar comanda</button>`);
-  if (puede('admin') && EN_COCINA.includes(c.estado) && !c.cobrado)
-    acciones.push(`<button class="btn chico" data-accion="editar-comanda" data-id="${c.id}">✏️ Editar (admin)</button>`);
+  if (puede('admin', 'mozo') && EN_COCINA.includes(c.estado) && !c.cobrado)
+    acciones.push(`<button class="btn chico" data-accion="editar-comanda" data-id="${c.id}">✏️ Editar</button>`);
   if (puede('admin') && !c.cobrado) acciones.push(`<button class="btn chico peligro" data-accion="eliminar-comanda" data-id="${c.id}">🗑 Eliminar</button>`);
 
   main.innerHTML = `
