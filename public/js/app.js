@@ -1657,7 +1657,7 @@ async function vEditorComanda(main, r, esRecarga) {
              .map((g) => agotadaHoy(g.id)
                ? `<button type="button" class="chip agotada" disabled title="Agotada hoy">${esc(g.nombre)} · agotada</button>`
                : `<button type="button" class="chip ${g.id === eleccion ? 'activo' : ''}" data-eleccion="${g.id}">${esc(g.nombre)}</button>`)
-             .join('')}<button type="button" class="chip ${idx != null && !eleccion ? 'activo' : ''}" data-eleccion="0">Ninguna</button></div></div>`
+             .join('')}<button type="button" class="chip ${!eleccion ? 'activo' : ''}" data-eleccion="0">Ninguna</button></div></div>`
         : ''
       }` : '';
     const m = abrirModal(`
@@ -1688,7 +1688,7 @@ async function vEditorComanda(main, r, esRecarga) {
           <button type="button" class="btn primario crecer" id="ok">${idx != null ? 'Guardar' : 'Agregar al pedido'}</button>
         </div>
       </div>`);
-    let eleccionTocada = idx != null;
+    let eleccionTocada = true;
     $('[data-x]', m).onclick = cerrarModal;
     $$('[data-base]', m).forEach(
       (x) =>
