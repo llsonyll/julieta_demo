@@ -1251,7 +1251,7 @@ app.put(
   ruta((req) => {
     const c = comandaVisible(req);
     if (c.cobrado > 0) fail(400, c.pagada ? 'La comanda ya está cobrada' : 'La comanda tiene platos cobrados: anule ese cobro para editarla');
-    const editable = c.estado === 'generado' || (req.user.roles.includes('admin') && !['entregado', 'cancelado'].includes(c.estado));
+    const editable = c.estado === 'generado' || (['admin', 'mozo'].some((r) => req.user.roles.includes(r)) && !['entregado', 'cancelado'].includes(c.estado));
     if (!editable) fail(400, 'Solo se pueden editar comandas que aún no se enviaron a cocina');
     const cab = validarCabecera(req.body);
     const items = prepararItems(req.body.items, cab.tipo);
