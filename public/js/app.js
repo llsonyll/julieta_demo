@@ -1632,7 +1632,7 @@ async function vEditorComanda(main, r, esRecarga) {
   function configurarPlato(p, idx) {
     // guarnición agotada hoy: no se puede elegir (y si es la de por defecto, no se preselecciona)
     const agotadaHoy = (id) => !!guarPorId.get(id)?.agotada;
-    const baseInicial = p.guarnicion_base_id && !agotadaHoy(p.guarnicion_base_id) ? p.guarnicion_base_id : null;
+    const baseInicial = p.guarnicion_base_id && guarPorId.get(p.guarnicion_base_id)?.del_dia && !agotadaHoy(p.guarnicion_base_id) ? p.guarnicion_base_id : null;
     const l = idx != null ? b.lineas[idx] : { producto_id: p.id, cantidad: 1, nota: '', base: baseInicial, eleccion: null, llevar: b.tipo === 'llevar', envase: true, sinSopa: false };
     let llevar = b.tipo === 'llevar' || !!l.llevar;
     let envase = l.envase ?? true;
@@ -1640,12 +1640,10 @@ async function vEditorComanda(main, r, esRecarga) {
     let eleccion = l.eleccion;
     let sinSopa = !!l.sinSopa;
     let cantidad = l.cantidad;
-    const opcionesBase = [
-      ...(p.guarnicion_base_id ? [guarPorId.get(p.guarnicion_base_id) || { id: p.guarnicion_base_id, nombre: p.guarnicion_base }] : []),
-      ...guarniciones.filter((g) => g.id !== p.guarnicion_base_id),
-    ];
-    const htmlGuarnicion = p.tipo !== 'bebidas' ? `
-      <div><div class="etiqueta-campo">Guarnición (${p.guarnicion_base_id ? `por defecto: ${esc(p.guarnicion_base)}${agotadaHoy(p.guarnicion_base_id) ? ' — agotada hoy, elija otra' : ''}` : 'opcional'})</div>
+    const opcionesBase = guarniciones.filter((g) => g.del_dia);
+    const labelBase = baseInicial ? `por defecto: ${esc(p.guarnicion_base)}` : 'del día';
+    const htmlGuarnicion = p.tipo !== 'bebidas' && opcionesBase.length ? `
+      <div><div class="etiqueta-campo">Guarnición (${labelBase})</div>
         <div class="opciones">${opcionesBase
           .map((g) => agotadaHoy(g.id)
             ? `<button type="button" class="chip agotada" disabled title="Agotada hoy">${esc(g.nombre)} · agotada</button>`
