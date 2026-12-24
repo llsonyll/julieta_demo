@@ -1823,6 +1823,7 @@ async function vEditorComanda(main, r, esRecarga) {
     $$('.plato', main).forEach((f) => {
       const n = cantidadDe(Number(f.dataset.pid));
       const c = $('.cuenta', f);
+      if (!c) return;
       c.textContent = n;
       c.classList.toggle('oculto', !n);
     });
