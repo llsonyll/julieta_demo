@@ -1323,7 +1323,8 @@ const lugar = (c) =>
 
 /** Texto de guarniciones de un ítem de comanda */
 function detalleGuarnicion(it) {
-  const partes = it.sopa ? [`Sopa: ${esc(it.sopa)}`] : [];
+  const esSinSopa = it.tipo === 'menu' && !it.sopa;
+  const partes = esSinSopa ? ['<b>sin sopa</b>'] : it.sopa ? [`Sopa: ${esc(it.sopa)}`] : [];
   if (it.refresco) partes.push(`Refresco: ${esc(it.refresco)}`);
   if (it.guarnicion_defecto && !it.guarnicion_base) partes.push(`<b>sin ${esc(it.guarnicion_defecto.toLowerCase())}</b>`);
   else if (it.guarnicion_base && it.guarnicion_defecto && it.guarnicion_base !== it.guarnicion_defecto)
@@ -1486,8 +1487,8 @@ async function vComandaDetalle(main, r) {
       (EN_COCINA.includes(c.estado) && puede('caja', 'admin')));
   if (puedeCancelar)
     acciones.push(`<button class="btn chico peligro" data-accion="estado" data-id="${c.id}" data-estado="cancelado">Cancelar comanda</button>`);
-  if (puede('admin') && EN_COCINA.includes(c.estado) && !c.cobrado)
-    acciones.push(`<button class="btn chico" data-accion="editar-comanda" data-id="${c.id}">✏️ Editar (admin)</button>`);
+  if (puede('admin', 'mozo') && EN_COCINA.includes(c.estado) && !c.cobrado)
+    acciones.push(`<button class="btn chico" data-accion="editar-comanda" data-id="${c.id}">✏️ Editar</button>`);
   if (puede('admin') && !c.cobrado) acciones.push(`<button class="btn chico peligro" data-accion="eliminar-comanda" data-id="${c.id}">🗑 Eliminar</button>`);
 
   main.innerHTML = `
@@ -1579,6 +1580,7 @@ async function vEditorComanda(main, r, esRecarga) {
           eleccion: i.guarnicion_eleccion_id || null,
           llevar: !!i.para_llevar,
           envase: !!i.con_envase,
+          sinSopa: i.tipo === 'menu' && !i.sopa,
         });
   const lineasGuardadas = JSON.stringify(b.lineas);
   if (r.query.get('mesa')) b.tipo = 'local';
@@ -1589,18 +1591,28 @@ async function vEditorComanda(main, r, esRecarga) {
 
   const precioEnvase = carta.precio_envase ?? 1;
   const envaseDe = (l) => (l.llevar && l.envase ? precioEnvase : 0);
-  const total = () => b.lineas.reduce((s, l) => s + ((porId.get(l.producto_id)?.precio || 0) + envaseDe(l)) * l.cantidad, 0);
+  const total = () => b.lineas.reduce((s, l) => {
+    if (l.segundo_pendiente) return s;
+    const p = porId.get(l.producto_id);
+    if (!p) return s;
+    const descuento = p.tipo === 'menu' && l.sinSopa ? (carta.descuento_sin_sopa ?? 0) : 0;
+    return s + (p.precio - descuento + envaseDe(l)) * l.cantidad;
+  }, 0);
   const cantidadTotal = () => b.lineas.reduce((s, l) => s + l.cantidad, 0);
   const cantidadDe = (pid) => b.lineas.filter((l) => l.producto_id === pid).reduce((s, l) => s + l.cantidad, 0);
   const nombreG = (id) => guarPorId.get(id)?.nombre || '';
   const mismaConfig = (a, c) =>
-    a.producto_id === c.producto_id && a.base === c.base && a.eleccion === c.eleccion && (a.nota || '') === (c.nota || '') && !!a.llevar === !!c.llevar && !!a.envase === !!c.envase;
+    a.producto_id === c.producto_id && a.base === c.base && a.eleccion === c.eleccion && (a.nota || '') === (c.nota || '') && !!a.llevar === !!c.llevar && !!a.envase === !!c.envase && !!a.sinSopa === !!c.sinSopa;
 
   function textoLinea(l) {
     if (l.segundo_pendiente) return [...incluidoMenu, '<span class="falta">segundo pendiente</span>'].join(' + ');
     const p = porId.get(l.producto_id);
     if (p.tipo === 'bebidas') return '';
-    const partes = p.tipo === 'menu' ? [...incluidoMenu] : [];
+    const partes = p.tipo === 'menu'
+      ? (l.sinSopa
+        ? ['<b>sin sopa</b>', carta.refresco ? `Refresco: ${esc(carta.refresco.nombre)}` : null].filter(Boolean)
+        : [...incluidoMenu])
+      : [];
     if (p.guarnicion_base_id) {
       if (!l.base) partes.push(`<b>sin ${esc(p.guarnicion_base.toLowerCase())}</b>`);
       else if (l.base !== p.guarnicion_base_id) partes.push(`<b>${esc(nombreG(l.base))}</b> (cambio)`);
@@ -1621,11 +1633,12 @@ async function vEditorComanda(main, r, esRecarga) {
     // guarnición agotada hoy: no se puede elegir (y si es la de por defecto, no se preselecciona)
     const agotadaHoy = (id) => !!guarPorId.get(id)?.agotada;
     const baseInicial = p.guarnicion_base_id && !agotadaHoy(p.guarnicion_base_id) ? p.guarnicion_base_id : null;
-    const l = idx != null ? b.lineas[idx] : { producto_id: p.id, cantidad: 1, nota: '', base: baseInicial, eleccion: null, llevar: b.tipo === 'llevar', envase: true };
+    const l = idx != null ? b.lineas[idx] : { producto_id: p.id, cantidad: 1, nota: '', base: baseInicial, eleccion: null, llevar: b.tipo === 'llevar', envase: true, sinSopa: false };
     let llevar = b.tipo === 'llevar' || !!l.llevar;
     let envase = l.envase ?? true;
     let base = l.base;
     let eleccion = l.eleccion;
+    let sinSopa = !!l.sinSopa;
     let cantidad = l.cantidad;
     const opcionesBase = [
       ...(p.guarnicion_base_id ? [guarPorId.get(p.guarnicion_base_id) || { id: p.guarnicion_base_id, nombre: p.guarnicion_base }] : []),
@@ -1658,6 +1671,11 @@ async function vEditorComanda(main, r, esRecarga) {
             : '<b>🥡 Para llevar</b>'}
           <label class="fila ${llevar ? '' : 'oculto'}" id="campo-envase"><input type="checkbox" id="envase" ${envase ? 'checked' : ''}> Envase +${dinero(precioEnvase)} c/u</label>
         </div>
+        ${p.tipo === 'menu' ? `
+        <div class="segmento compacto" id="toggle-sopa">
+          <button type="button" data-sopa="1" class="${sinSopa ? '' : 'activo'}">🍲 Con sopa</button>
+          <button type="button" data-sopa="0" class="${sinSopa ? 'activo' : ''}">Sin sopa <span class="suave peq">−${dinero(carta.descuento_sin_sopa ?? 0)}</span></button>
+        </div>` : ''}
         <label class="campo"><span>Nota para cocina (opcional)</span>
           <input id="nota-plato" value="${esc(l.nota)}" placeholder="Ej: bien cocido, sin cebolla" maxlength="150" autocomplete="off"></label>
         <div class="fila entre">
@@ -1698,6 +1716,10 @@ async function vEditorComanda(main, r, esRecarga) {
         })
     );
     $('#envase', m).onchange = (e) => (envase = e.target.checked);
+    $$('[data-sopa]', m).forEach((x) => (x.onclick = () => {
+      sinSopa = x.dataset.sopa === '0';
+      $$('[data-sopa]', m).forEach((y) => y.classList.toggle('activo', y === x));
+    }));
     if (idx != null)
       $('#quitar', m).onclick = () => {
         b.lineas.splice(idx, 1);
@@ -1709,7 +1731,7 @@ async function vEditorComanda(main, r, esRecarga) {
         $('[data-err]', m).textContent = 'Elija la guarnición a elección (o "Ninguna")';
         return;
       }
-      const nueva = { producto_id: p.id, cantidad, nota: $('#nota-plato', m).value.trim(), base, eleccion, llevar, envase };
+      const nueva = { producto_id: p.id, cantidad, nota: $('#nota-plato', m).value.trim(), base, eleccion, llevar, envase, sinSopa };
       if (idx != null) b.lineas.splice(idx, 1);
       agregarLinea(nueva);
       cerrarModal();
@@ -1778,7 +1800,8 @@ async function vEditorComanda(main, r, esRecarga) {
       .map((l, i) => {
         const p = l.segundo_pendiente ? null : porId.get(l.producto_id);
         const det = textoLinea(l);
-        const precio = l.segundo_pendiente ? carta.precio_menu : p.precio;
+        const precioBase = l.segundo_pendiente ? carta.precio_menu : p.precio;
+        const precio = !l.segundo_pendiente && p?.tipo === 'menu' && l.sinSopa ? Math.max(0, precioBase - (carta.descuento_sin_sopa ?? 0)) : precioBase;
         return `<div class="linea-pedido">
           <div class="info" data-editar-linea="${i}">
             <div class="nombre">${l.segundo_pendiente ? 'Menú: (segundo pendiente)' : esc(p.nombre)}</div>
@@ -2006,8 +2029,8 @@ async function vEditorComanda(main, r, esRecarga) {
       nota: b.nota,
       enviar,
       items: b.lineas.map((l) => l.segundo_pendiente
-        ? { segundo_pendiente: true, cantidad: l.cantidad, nota: l.nota, para_llevar: !!l.llevar, con_envase: !!(l.llevar && l.envase) }
-        : { producto_id: l.producto_id, cantidad: l.cantidad, nota: l.nota, guarnicion_base_id: l.base, guarnicion_eleccion_id: l.eleccion, para_llevar: !!l.llevar, con_envase: !!(l.llevar && l.envase) }),
+        ? { segundo_pendiente: true, cantidad: l.cantidad, nota: l.nota, para_llevar: !!l.llevar, con_envase: !!(l.llevar && l.envase), sin_sopa: !!l.sinSopa }
+        : { producto_id: l.producto_id, cantidad: l.cantidad, nota: l.nota, guarnicion_base_id: l.base, guarnicion_eleccion_id: l.eleccion, para_llevar: !!l.llevar, con_envase: !!(l.llevar && l.envase), sin_sopa: !!l.sinSopa }),
     };
     $$('.acciones-pedido button', main).forEach((x) => (x.disabled = true));
     try {
@@ -3266,6 +3289,12 @@ async function adminConfiguracion(cont) {
               value="${ajustes.precio_envase}" placeholder="0.00" required>
             <small class="suave">Se suma por cada plato para llevar; el mozo puede quitarlo en cada plato. 0 = no se cobra.</small>
           </label>
+          <label class="campo">
+            <span>Descuento menú sin sopa</span>
+            <input class="entrada" name="descuento_sin_sopa" type="number" step="0.50" min="0" inputmode="decimal"
+              value="${ajustes.descuento_sin_sopa ?? 13}" placeholder="0.00" required>
+            <small class="suave">Rebaja al precio del menú cuando el cliente no quiere sopa.</small>
+          </label>
           <button class="btn primario" type="submit">Guardar</button>
         </form>
       </div>
@@ -3275,7 +3304,7 @@ async function adminConfiguracion(cont) {
   $('#form-config', cont).onsubmit = async (e) => {
     e.preventDefault();
     try {
-      await api('PUT', '/api/ajustes', { precio_menu: e.target.precio_menu.value, precio_envase: e.target.precio_envase.value });
+      await api('PUT', '/api/ajustes', { precio_menu: e.target.precio_menu.value, precio_envase: e.target.precio_envase.value, descuento_sin_sopa: e.target.descuento_sin_sopa.value });
       toast('Configuración guardada', 'ok');
     } catch (err) {
       toast(err.message, 'error');
