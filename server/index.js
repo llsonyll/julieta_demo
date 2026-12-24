@@ -653,6 +653,11 @@ const precioEnvase = () => {
   const v = db.prepare("SELECT valor FROM ajustes WHERE clave = 'precio_envase'").get()?.valor;
   return v === undefined ? 1 : Number(v) || 0;
 };
+// descuento al pedir el menú sin sopa; S/ 13 hasta que se configure otro
+const descuentoSinSopa = () => {
+  const v = db.prepare("SELECT valor FROM ajustes WHERE clave = 'descuento_sin_sopa'").get()?.valor;
+  return v === undefined ? 13 : Number(v) || 0;
+};
 const guardarAjuste = (clave, valor) =>
   db.prepare('INSERT INTO ajustes (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor').run(clave, String(valor));
 // Sopa / refresco del día. Sin sopa elegida no hay menú ese día; el refresco es opcional
@@ -791,6 +796,7 @@ function cartaDelDia(fecha, completo) {
     fecha,
     precio_menu: precioMenu(),
     precio_envase: precioEnvase(),
+    descuento_sin_sopa: descuentoSinSopa(),
     sopa,
     refresco,
     sopas: productos.filter((p) => p.tipo === 'menu' && p.menu_rol === 'sopa' && (completo || p.en_carta)),
@@ -847,7 +853,7 @@ app.post(
 app.get(
   '/api/ajustes',
   rol('admin'),
-  ruta(() => ({ precio_menu: precioMenu(), precio_envase: precioEnvase() }))
+  ruta(() => ({ precio_menu: precioMenu(), precio_envase: precioEnvase(), descuento_sin_sopa: descuentoSinSopa() }))
 );
 
 // Configuración: { precio_menu?, precio_envase? }
@@ -860,10 +866,10 @@ app.put(
       if (req.body[k] === '' || !Number.isFinite(n) || n < 0) fail(400, 'Precio inválido');
       return redondear(n);
     };
-    const cambios = ['precio_menu', 'precio_envase'].filter((k) => req.body[k] !== undefined).map((k) => [k, precio(k)]);
+    const cambios = ['precio_menu', 'precio_envase', 'descuento_sin_sopa'].filter((k) => req.body[k] !== undefined).map((k) => [k, precio(k)]);
     tx(() => cambios.forEach(([k, v]) => guardarAjuste(k, v)));
     emitir('productos');
-    return { precio_menu: precioMenu(), precio_envase: precioEnvase() };
+    return { precio_menu: precioMenu(), precio_envase: precioEnvase(), descuento_sin_sopa: descuentoSinSopa() };
   })
 );
 
@@ -1039,6 +1045,7 @@ function prepararItems(itemsBody, tipoComanda) {
     if (esMenu && UNICOS_DIA.includes(p.menu_rol)) fail(400, `"${p.nombre}" va incluido en el menú: elija un segundo`);
     if (esMenu && !sopa) fail(400, 'Hoy no hay menú (falta elegir la sopa del día)');
     if (esMenu && !precioMenu()) fail(400, 'Falta poner el precio del menú (Gestión → Carta del día)');
+    const sinSopa = esMenu && bool(it.sin_sopa);
 
     // Guarnición base: la del plato, salvo que se cambie por otra o se quite (null)
     let base = { id: null, nombre: '' };
@@ -1067,8 +1074,8 @@ function prepararItems(itemsBody, tipoComanda) {
       producto_id: p.id,
       nombre: esMenu ? `Menú: ${p.nombre}` : p.nombre,
       tipo: p.tipo,
-      precio: esMenu ? precioMenu() : p.precio,
-      sopa: esMenu ? sopa.nombre : '',
+      precio: esMenu ? (sinSopa ? Math.max(0, precioMenu() - descuentoSinSopa()) : precioMenu()) : p.precio,
+      sopa: esMenu && !sinSopa ? sopa.nombre : '',
       refresco: esMenu && refresco ? refresco.nombre : '',
       cantidad,
       nota: texto(it.nota, 150),
