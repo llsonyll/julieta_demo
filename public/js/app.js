@@ -1605,6 +1605,7 @@ async function vEditorComanda(main, r, esRecarga) {
     a.producto_id === c.producto_id && a.base === c.base && a.eleccion === c.eleccion && (a.nota || '') === (c.nota || '') && !!a.llevar === !!c.llevar && !!a.envase === !!c.envase && !!a.sinSopa === !!c.sinSopa;
 
   function textoLinea(l) {
+    if (l.segundo_pendiente) return [...incluidoMenu, '<span class="falta">segundo pendiente</span>'].join(' + ');
     const p = porId.get(l.producto_id);
     if (p.tipo === 'bebidas') return '';
     const partes = p.tipo === 'menu'
@@ -1772,31 +1773,42 @@ async function vEditorComanda(main, r, esRecarga) {
             .map(([v, t]) => `<button type="button" class="chip chico ${v === categoria ? 'activo' : ''}" data-cat="${esc(v)}">${esc(t)}</button>`)
             .join('')
         : '';
+    const hayMenu = pestana === 'menu' && carta.sopa && carta.menu.length;
+    const pendienteBtn = hayMenu
+      ? `<button type="button" class="plato" data-agregar-pendiente style="border-style:dashed;opacity:0.8">
+           <span class="fila entre"><b>Segundo pendiente</b></span>
+           <small class="suave desc">El cliente lo elige después</small>
+           <span class="pie"><b class="precio"></b></span>
+         </button>`
+      : '';
     $('#grid', main).innerHTML =
-      (pestana === 'menu' && carta.sopa && carta.menu.length
-        ? `<div class="suave" style="grid-column:1/-1">🍲 Menú <b>${dinero(carta.precio_menu)}</b> · ${incluidoMenu.join(' · ')} — elija el segundo</div>`
-        : '') +
-        lista.map(tarjetaPlato).join('') ||
+      (hayMenu ? `<div class="suave" style="grid-column:1/-1">🍲 Menú <b>${dinero(carta.precio_menu)}</b> · ${incluidoMenu.join(' · ')} — elija el segundo</div>` : '') +
+        lista.map(tarjetaPlato).join('') +
+        pendienteBtn ||
       `<div class="vacio">${pestana === 'menu' && !carta.menu.length ? 'No hay menú del día cargado para hoy.' : 'Sin platos.'}</div>`;
     $$('[data-cat]', main).forEach((x) => (x.onclick = () => ((categoria = x.dataset.cat), pintarCarta())));
     $$('[data-mas]', main).forEach((x) => (x.onclick = () => configurarPlato(porId.get(Number(x.dataset.mas)))));
+    $('[data-agregar-pendiente]', main)?.addEventListener('click', () => {
+      agregarLinea({ segundo_pendiente: true, producto_id: null, cantidad: 1, nota: '', base: null, eleccion: null, llevar: b.tipo === 'llevar', envase: true });
+      refrescar();
+    });
   }
 
   function htmlPedido() {
     if (!b.lineas.length) return '<div class="vacio">🍽️<br>Sin platos aún<br><small>Toque los platos de la carta</small></div>';
     return b.lineas
       .map((l, i) => {
-        const p = porId.get(l.producto_id);
+        const p = l.segundo_pendiente ? null : porId.get(l.producto_id);
         const det = textoLinea(l);
-        const precioBase = p.precio;
-        const precio = p?.tipo === 'menu' && l.sinSopa ? Math.max(0, precioBase - (carta.descuento_sin_sopa ?? 0)) : precioBase;
+        const precioBase = l.segundo_pendiente ? carta.precio_menu : p.precio;
+        const precio = !l.segundo_pendiente && p?.tipo === 'menu' && l.sinSopa ? Math.max(0, precioBase - (carta.descuento_sin_sopa ?? 0)) : precioBase;
         return `<div class="linea-pedido">
           <div class="info" data-editar-linea="${i}">
-            <div class="nombre">${esc(p.nombre)}</div>
+            <div class="nombre">${l.segundo_pendiente ? 'Menú: (segundo pendiente)' : esc(p.nombre)}</div>
             ${det ? `<div class="guar">${det}</div>` : ''}
             ${l.nota ? `<div class="guar nota-item">📝 ${esc(l.nota)}</div>` : ''}
             ${l.llevar && b.tipo === 'local' ? '<span class="etiqueta llevar">🥡 PARA LLEVAR</span>' : ''}
-            <div class="suave peq">${dinero(precio * l.cantidad)}${envaseDe(l) ? ` + envase ${dinero(envaseDe(l) * l.cantidad)}` : ''} · tocar para cambiar</div>
+            <div class="suave peq">${dinero(precio * l.cantidad)}${envaseDe(l) ? ` + envase ${dinero(envaseDe(l) * l.cantidad)}` : ''} · ${l.segundo_pendiente ? 'tocar para elegir segundo' : 'tocar para cambiar'}</div>
           </div>
           <div class="contador-cant"><button type="button" data-l-menos="${i}">−</button><span class="v">${l.cantidad}</span><button type="button" class="mas" data-l-mas="${i}">＋</button></div>
         </div>`;
@@ -1839,9 +1851,36 @@ async function vEditorComanda(main, r, esRecarga) {
       (x) =>
         (x.onclick = () => {
           const i = Number(x.dataset.editarLinea);
-          configurarPlato(porId.get(b.lineas[i].producto_id), i);
+          if (b.lineas[i].segundo_pendiente) elegirSegundo(i);
+          else configurarPlato(porId.get(b.lineas[i].producto_id), i);
         })
     );
+  }
+
+  // Modal para elegir el segundo de un item pendiente
+  function elegirSegundo(idx) {
+    const m = abrirModal(`
+      <div class="pila">
+        <div class="fila entre"><h3>Elegir segundo</h3><button class="btn chico" data-x>✕</button></div>
+        <div class="suave">Menú ${dinero(carta.precio_menu)} · ${incluidoMenu.join(' + ').toLowerCase()}</div>
+        <div class="grid-platos">${carta.menu
+          .map((p) => p.disponible
+            ? `<button type="button" class="plato" data-seg="${p.id}">
+                 <span class="fila entre"><b>${esc(p.nombre)}</b>${p.menu_rol === 'fijo' ? '<span class="insignia fijo">Fijo</span>' : ''}</span>
+                 <small class="suave desc">${esc(p.descripcion || '')}</small>
+                 <span class="pie"><small class="suave">${p.guarnicion_base ? `con ${esc(p.guarnicion_base.toLowerCase())}` : ''}</small></span>
+               </button>`
+            : `<button type="button" class="plato sin-stock" disabled>
+                 <span class="fila entre"><b>${esc(p.nombre)}</b><span class="insignia no">Agotado</span></span>
+               </button>`
+          ).join('')}
+        </div>
+      </div>`);
+    $('[data-x]', m).onclick = cerrarModal;
+    $$('[data-seg]', m).forEach((x) => (x.onclick = () => {
+      cerrarModal();
+      configurarPlato(porId.get(Number(x.dataset.seg)), idx);
+    }));
   }
 
   // Selector de atención: solo si la mesa ya tiene alguna abierta
@@ -1980,6 +2019,7 @@ async function vEditorComanda(main, r, esRecarga) {
     if (b.tipo === 'local' && !b.mesa_id) return toast('Seleccione una mesa', 'error');
     if (b.tipo === 'local' && !b.atencion && atencionesDe(b.mesa_id).length > 1) return toast('Elija a qué atención va la comanda', 'error');
     if (!b.lineas.length) return toast('Agregue al menos un plato', 'error');
+    if (enviar && b.lineas.some((l) => l.segundo_pendiente)) return toast('Elija el segundo de todos los menús antes de enviar a cocina', 'error');
     const cuerpo = {
       tipo: b.tipo,
       mesa_id: b.tipo === 'local' ? b.mesa_id : null,
