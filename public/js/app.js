@@ -1348,7 +1348,7 @@ const lineaItem = (i, enMesa, enCocina) => {
   const btnEntregar = enCocina && puede('admin', 'mozo', 'caja')
     ? `<button class="btn-entregar${i.entregado ? ' entregado' : ''}" data-accion="entregar-item" data-id="${i.comanda_id}" data-item="${i.id}" title="${i.entregado ? 'Desmarcar' : 'Marcar entregado'}">✓</button>`
     : '';
-  const clases = [enMesa && i.para_llevar ? 'item-llevar' : '', i.entregado && enCocina ? 'item-entregado' : ''].filter(Boolean).join(' ');
+  const clases = [enMesa && i.para_llevar ? 'item-llevar' : '', i.entregado && enCocina ? 'item-entregado' : '', i.tipo === 'bebidas' ? 'item-bebida' : ''].filter(Boolean).join(' ');
   return `<li class="${clases}">${btnEntregar}${i.cantidad}× ${esc(i.nombre)}${enMesa && i.para_llevar ? ` ${ETIQUETA_LLEVAR}` : ''}${g ? `<div class="guar">${g}</div>` : ''}${i.nota ? `<div class="guar nota-item">📝 ${esc(i.nota)}</div>` : ''}</li>`;
 };
 

@@ -418,6 +418,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .ticket-prev .num { font-size: 1.1rem; font-weight: 800; }
 .ticket-prev .items { margin: 8px 0; padding: 0; list-style: none; }
 .ticket-prev .items li { padding: 3px 0; }
+.ticket-prev .items li.item-bebida { color: var(--suave); font-size: .85rem; }
 .ticket-prev .acciones { display: flex; gap: 8px; margin-top: 8px; }
 .ticket-prev .acciones .btn { flex: 1; }
 
