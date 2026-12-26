@@ -945,7 +945,7 @@ function adjuntarItems(comandas) {
   const items = db
     .prepare(
       `SELECT i.*, COALESCE(ic.cantidad, 0) AS cobrado FROM comanda_items i LEFT JOIN item_cobrado ic ON ic.item_id = i.id
-       WHERE i.comanda_id IN (${ids.map(() => '?').join(',')}) ORDER BY i.id`
+       WHERE i.comanda_id IN (${ids.map(() => '?').join(',')}) ORDER BY i.nombre, i.id`
     )
     .all(...ids);
   const porComanda = new Map(ids.map((id) => [id, []]));
