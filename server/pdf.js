@@ -117,7 +117,8 @@ function ticketCocina(c, momento) {
   }
   // en mesa: los platos para llevar van aparte, para empacarlos (el envase no es para cocina)
   const platos = c.items.filter((it) => it.tipo !== 'envase');
-  const llevar = c.tipo === 'local' ? platos.filter((it) => it.para_llevar) : [];
+  const bebidas = platos.filter((it) => it.tipo === 'bebidas');
+  const llevar = c.tipo === 'local' ? platos.filter((it) => it.para_llevar && it.tipo !== 'bebidas') : [];
   if (c.ticket_modificado) b.push(espacio(2), centro('*** COMANDA MODIFICADA ***', 11, true));
   b.push(centro(`${String(c.enviado_en || c.creado_en).slice(11, 16)} · ${c.mozo_nombre || ''}`, 10), linea());
   const plato = (it) => {
@@ -126,10 +127,15 @@ function ticketCocina(c, momento) {
     if (it.nota) b.push(texto(`NOTA: ${it.nota}`, 12, { negrita: true, sep: 1, sangria: 18 }));
     b.push(espacio(5));
   };
-  platos.filter((it) => !llevar.includes(it)).forEach(plato);
+  platos.filter((it) => it.tipo !== 'bebidas' && !llevar.includes(it)).forEach(plato);
   if (llevar.length) {
     b.push(linea(), centro('*** PARA LLEVAR ***', 18, true), centro('empacar', 10), linea());
     llevar.forEach(plato);
+  }
+  if (bebidas.length) {
+    b.push(linea(), centro('bebidas', 9));
+    for (const it of bebidas) b.push(texto(`${it.cantidad} x ${it.nombre}`, 10, { sep: 1 }));
+    b.push(espacio(3));
   }
   if (c.nota) b.push(linea(), texto(`NOTA: ${c.nota}`, 13, { negrita: true }));
   b.push(linea(), centro(`Impreso ${momento}`, 8));
