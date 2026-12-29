@@ -446,6 +446,13 @@ function sembrar() {
   return true;
 }
 
+// ---------- sopas primero, segundos después ----------
+// tanda: en qué ticket de cocina va cada plato. El ticket lleva solo la última tanda de la comanda.
+// sopa_antes: su sopa ya salió en un ticket anterior.
+agregarColumna('comandas', 'tanda', 'INTEGER NOT NULL DEFAULT 0');
+agregarColumna('comanda_items', 'tanda', 'INTEGER NOT NULL DEFAULT 0');
+agregarColumna('comanda_items', 'sopa_antes', 'INTEGER NOT NULL DEFAULT 0');
+
 // ---------- cierre de caja (uno por día) ----------
 // contado NULL = caja abierta. esperado guarda el efectivo que debía haber al cerrar.
 db.exec(`

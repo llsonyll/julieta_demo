@@ -768,6 +768,124 @@ function detalleSunat(comandas, total) {
     </div>`;
 }
 
+const SEGUNDO_PENDIENTE = 'Menú: (segundo pendiente)';
+/** Menús de la comanda que se pidieron solo con la sopa y aún no tienen segundo (ni están cobrados) */
+const filasSinSegundo = (c) => (c.pagada || ['entregado', 'cancelado'].includes(c.estado) ? [] : c.items.filter((i) => i.nombre === SEGUNDO_PENDIENTE && !i.cobrado));
+const sinSegundo = (c) => filasSinSegundo(c).reduce((s, i) => s + i.cantidad, 0);
+
+/** Mesa libre: pedir las sopas de N menús de un toque; los segundos se eligen después */
+async function pedirSopas(mesa) {
+  const otro = () => ir(`#/nueva?mesa=${mesa.id}`);
+  const carta = await api('GET', '/api/carta');
+  if (!carta.sopa || !carta.menu.length || !carta.precio_menu) return otro(); // hoy no hay menú
+  let n = 2;
+  const m = abrirModal(`
+    <div class="pila">
+      <div class="fila entre"><h3>Mesa ${esc(mesa.etiqueta)}</h3><button class="btn chico" data-x>✕</button></div>
+      <div class="fila entre"><b>¿Cuántos menús?</b>
+        <div class="contador-cant"><button type="button" id="menos" aria-label="Menos">−</button><span class="v" id="cant">${n}</span><button type="button" class="mas" id="mas" aria-label="Más">＋</button></div></div>
+      <button class="btn primario bloque" id="sopas"></button>
+      <small class="suave">${esc(carta.sopa.nombre)} · los segundos se eligen después.</small>
+      <button class="btn bloque" id="otro">Otro pedido (ver la carta)</button>
+    </div>`);
+  const pintar = () => {
+    $('#cant', m).textContent = n;
+    $('#sopas', m).textContent = `🍲 Pedir ${n} ${n === 1 ? 'sopa' : 'sopas'} a cocina`;
+  };
+  pintar();
+  $('[data-x]', m).onclick = cerrarModal;
+  $('#menos', m).onclick = () => ((n = Math.max(1, n - 1)), pintar());
+  $('#mas', m).onclick = () => ((n = Math.min(99, n + 1)), pintar());
+  $('#otro', m).onclick = () => (cerrarModal(), otro());
+  $('#sopas', m).onclick = async (e) => {
+    e.target.disabled = true;
+    try {
+      const c = await api('POST', '/api/comandas', { tipo: 'local', mesa_id: mesa.id, enviar: true, items: [{ segundo_pendiente: true, cantidad: n }] });
+      cerrarModal();
+      toast(`Comanda #${c.numero_dia}: ${n} ${n === 1 ? 'sopa' : 'sopas'} a cocina`, 'ok');
+      recargarVista();
+    } catch (err) {
+      toast(err.message, 'error');
+      e.target.disabled = false;
+    }
+  };
+}
+
+/** Elegir los segundos que faltan de una comanda (todos o una parte): una línea por persona */
+async function elegirSegundos(c, verMesa) {
+  const [fila] = filasSinSegundo(c);
+  if (!fila) return toast('No faltan segundos por elegir', 'error');
+  const carta = await api('GET', '/api/carta');
+  const guar = carta.guarniciones.filter((g) => !g.agotada);
+  const lineas = []; // { p, base, eleccion, nota }
+  const m = abrirModal(`
+    <div class="pila">
+      <div class="fila entre"><h3>Segundos · ${c.tipo === 'local' ? `Mesa ${esc(c.mesa_numero)}` : `Para llevar ${esc(c.cliente)}`}</h3><button class="btn chico" data-x>✕</button></div>
+      <div id="faltan" aria-live="polite"></div>
+      <div class="grid-platos">${carta.menu
+        .map((p) => `<button type="button" class="plato ${p.disponible ? '' : 'sin-stock'}" data-seg="${p.id}" ${p.disponible ? '' : 'disabled'}>
+          <span class="fila entre"><b>${esc(p.nombre)}</b>${p.disponible ? '' : '<span class="insignia no">Agotado</span>'}</span></button>`)
+        .join('')}</div>
+      <div class="pila" id="elegidos"></div>
+      <button class="btn primario bloque" id="enviar-segundos"></button>
+      ${verMesa ? '<button class="btn bloque" id="ver-mesa">Ver la mesa (agregar, cobrar, mover…)</button>' : ''}
+    </div>`);
+  const opciones = (lista, sel, vacio) =>
+    `<option value="">${vacio}</option>${lista.map((g) => `<option value="${g.id}" ${g.id === sel ? 'selected' : ''}>${esc(g.nombre)}</option>`).join('')}`;
+  const pintar = () => {
+    const faltan = fila.cantidad - lineas.length;
+    $('#faltan', m).innerHTML = faltan ? `Faltan <b>${faltan}</b> de ${fila.cantidad}: toque un plato por persona.` : '✅ Todos elegidos';
+    $$('[data-seg]', m).forEach((b) => (b.disabled = !faltan || b.classList.contains('sin-stock')));
+    $('#elegidos', m).innerHTML = lineas
+      .map((l, i) => {
+        const bases = guar.filter((g) => g.del_dia || g.id === l.p.guarnicion_base_id);
+        const deEleccion = l.p.con_eleccion ? guar.filter((g) => g.del_dia) : [];
+        return `<div class="linea-pedido"><div class="info pila">
+            <div class="nombre">${esc(l.p.nombre)}</div>
+            ${bases.length ? `<select class="entrada" data-l="${i}" data-k="base" aria-label="Guarnición">${opciones(bases, l.base, 'Sin guarnición')}</select>` : ''}
+            ${deEleccion.length ? `<select class="entrada" data-l="${i}" data-k="eleccion" aria-label="Guarnición a elección">${opciones(deEleccion, l.eleccion, 'A elección: ninguna')}</select>` : ''}
+            <input class="entrada" data-l="${i}" data-k="nota" value="${esc(l.nota)}" maxlength="150" placeholder="Nota para cocina (opcional)" aria-label="Nota" autocomplete="off">
+          </div><button type="button" class="btn chico" data-quitar="${i}" aria-label="Quitar">✕</button></div>`;
+      })
+      .join('');
+    const b = $('#enviar-segundos', m);
+    b.disabled = !lineas.length;
+    b.textContent = lineas.length ? `${c.estado === 'generado' ? 'Guardar' : 'Enviar'} ${lineas.length} ${lineas.length === 1 ? 'segundo' : 'segundos'}${c.estado === 'generado' ? '' : ' a cocina'}` : 'Elija al menos un segundo';
+    $$('[data-k]', m).forEach((x) => (x.oninput = () => (lineas[x.dataset.l][x.dataset.k] = x.dataset.k === 'nota' ? x.value : Number(x.value) || null)));
+    $$('[data-quitar]', m).forEach((x) => (x.onclick = () => (lineas.splice(Number(x.dataset.quitar), 1), pintar())));
+  };
+  $$('[data-seg]', m).forEach(
+    (b) =>
+      (b.onclick = () => {
+        const p = carta.menu.find((x) => x.id === Number(b.dataset.seg));
+        lineas.push({ p, base: guar.some((g) => g.id === p.guarnicion_base_id) ? p.guarnicion_base_id : null, eleccion: null, nota: '' });
+        pintar();
+      })
+  );
+  $('[data-x]', m).onclick = cerrarModal;
+  if (verMesa) $('#ver-mesa', m).onclick = verMesa;
+  $('#enviar-segundos', m).onclick = async (e) => {
+    e.target.disabled = true;
+    const juntos = new Map(); // platos iguales en una sola línea del ticket
+    for (const l of lineas) {
+      const s = { producto_id: l.p.id, guarnicion_base_id: l.base, guarnicion_eleccion_id: l.eleccion, nota: l.nota.trim() };
+      const k = JSON.stringify(s);
+      juntos.set(k, { ...s, cantidad: (juntos.get(k)?.cantidad || 0) + 1 });
+    }
+    try {
+      await api('POST', `/api/comandas/${c.id}/items/${fila.id}/segundos`, { segundos: [...juntos.values()] });
+      cerrarModal();
+      const faltan = fila.cantidad - lineas.length;
+      toast(`${lineas.length} ${lineas.length === 1 ? 'segundo anotado' : 'segundos anotados'}${faltan ? ` · faltan ${faltan}` : ''}`, 'ok');
+      recargarVista();
+    } catch (err) {
+      toast(err.message, 'error', 4000);
+      e.target.disabled = false;
+    }
+  };
+  pintar();
+}
+
 const pendiente = (c) => !c.pagada && c.estado !== 'cancelado';
 const etiquetaAtencion = (c) => (c.atencion_numero ? `<span class="etiqueta at">ATENCIÓN #${c.atencion_numero}</span>` : '');
 
@@ -907,11 +1025,13 @@ function abrirCobro(comandas, titulo) {
   const pagosValidos = () => pagos.every((p) => p.monto > 0);
   let tipoComprobante = 'nota';
   let xml = null; // { base64, vista } del comprobante emitido en SOL
+  const faltanSegundos = comandas.reduce((s, c) => s + c.items.filter((i) => i.nombre === SEGUNDO_PENDIENTE).reduce((t, i) => t + i.cantidad, 0), 0);
   const auto = S.config.descargasSOL; // el servidor detecta solo el ZIP que se descarga de SOL
   const m = abrirModal(`
     <div class="pila" id="ventana-cobro">
       <div class="fila entre"><h3>${esc(titulo)}</h3><button class="btn chico" data-x>✕</button></div>
       <div class="suave">${comandas.map((c) => `#${c.numero_dia}`).join(', ')}</div>
+      ${faltanSegundos ? `<div class="aviso-segundos">⚠️ ${faltanSegundos === 1 ? 'Queda 1 menú' : `Quedan ${faltanSegundos} menús`} sin segundo elegido. Si cobra ahora, ya no se podrá elegir.</div>` : ''}
       <div class="total-cobro">${dinero(total)}</div>
       <div><div class="etiqueta-campo">Comprobante</div>
         <div class="segmento" id="tipo-comprobante">
@@ -1194,6 +1314,13 @@ const ACCIONES = {
     );
   },
   'ver-comanda': (el) => ir(`#/comanda/${el.dataset.id}`),
+  'elegir-segundos': async (el) => {
+    try {
+      await elegirSegundos(await api('GET', `/api/comandas/${el.dataset.id}`));
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  },
   'editar-comanda': (el) => ir(`#/editar/${el.dataset.id}`),
   'nueva-comanda': (el) => {
     const q = new URLSearchParams();
@@ -1363,7 +1490,9 @@ function botonesComanda(c) {
     if (!c.cobrado) b.push(`<button class="btn chico" data-accion="editar-comanda" data-id="${c.id}">✏️ Editar</button>`);
     b.push(btn('enviado_cocina', '🍳 Enviar a cocina', 'primario'));
   }
-  if (EN_COCINA.includes(c.estado) && puede('admin', 'mozo', 'caja')) b.push(btn('entregado', '🍽️ Todo entregado', 'ok'));
+  const faltan = sinSegundo(c);
+  if (faltan && puede('admin', 'mozo', 'caja')) b.push(`<button class="btn chico primario" data-accion="elegir-segundos" data-id="${c.id}">🍽️ Elegir segundos (${faltan})</button>`);
+  if (EN_COCINA.includes(c.estado) && !faltan && puede('admin', 'mozo', 'caja')) b.push(btn('entregado', '🍽️ Todo entregado', 'ok'));
   if (puede('admin', 'caja') && !c.pagada && c.estado !== 'cancelado')
     b.push(`<button class="btn chico acento" data-accion="cobrar" data-id="${c.id}">💵 Cobrar</button>`);
   return b.join('');
@@ -1576,7 +1705,7 @@ async function vEditorComanda(main, r, esRecarga) {
   if (existente)
     for (const i of existente.items) {
       if (i.tipo === 'envase') continue; // se calcula con los platos
-      const pendiente = !i.producto_id && i.nombre === 'Menú: (segundo pendiente)';
+      const pendiente = !i.producto_id && i.nombre === SEGUNDO_PENDIENTE;
       if (!i.producto_id && !pendiente) {
         toast(`"${i.nombre}" ya no existe en el catálogo: si guarda, saldrá de la comanda`, 'error', 6000);
         continue;
@@ -2037,7 +2166,6 @@ async function vEditorComanda(main, r, esRecarga) {
     if (b.tipo === 'local' && !b.mesa_id) return toast('Seleccione una mesa', 'error');
     if (b.tipo === 'local' && !b.atencion && atencionesDe(b.mesa_id).length > 1) return toast('Elija a qué atención va la comanda', 'error');
     if (!b.lineas.length) return toast('Agregue al menos un plato', 'error');
-    if (enviar && b.lineas.some((l) => l.segundo_pendiente)) return toast('Elija el segundo de todos los menús antes de enviar a cocina', 'error');
     const cuerpo = {
       tipo: b.tipo,
       mesa_id: b.tipo === 'local' ? b.mesa_id : null,
@@ -2092,7 +2220,7 @@ async function vTickets(main) {
     <div class="tarjeta ticket-prev ${c.ticket_impreso ? 'impreso' : ''}">
       <div class="fila entre"><span class="num">#${c.numero_dia} · ${lugar(c)} ${resumenLlevar(c)}</span>
         <span class="tiempo" data-desde="${esc(c.enviado_en || c.creado_en)}"></span></div>
-      <div class="suave peq">${esc(c.mozo_nombre || '')} · enviado ${hora(c.enviado_en)} ${c.ticket_modificado ? '· <b>MODIFICADA</b>' : ''}</div>
+      <div class="suave peq">${esc(c.mozo_nombre || '')} · enviado ${hora(c.enviado_en)} ${c.tanda ? '· <b>SEGUNDOS</b> ' : ''}${c.ticket_modificado ? '· <b>MODIFICADA</b>' : ''}</div>
       <ul class="items">${c.items.filter(esPlato).map((i) => lineaItem(i, c.tipo === 'local')).join('')}</ul>
       ${c.nota ? `<div class="nota">📝 ${esc(c.nota)}</div>` : ''}
       <div class="acciones">
@@ -2429,6 +2557,7 @@ async function vMesas(main) {
         data-m="${m.id}" style="${enPlano(m, H)}"
         title="Mesa ${esc(m.etiqueta)} · ${esc(m.piso)}">
       <b>${esc(m.numero)}</b>
+      ${mostrarDatos && p.segundos_pendientes ? `<small class="falta-segundo">Falta 2.º ×${p.segundos_pendientes}</small>` : ''}
       ${mostrarDatos ? `<small>${dinero(p.por_cobrar)}</small><small class="t">${duracion(min)}</small>` : ''}
     </button>`;
   };
@@ -2516,56 +2645,60 @@ async function vMesas(main) {
 
   if (editar) return editarPlano(main, H, otraVez, mesas);
 
-  $$('[data-m]', main).forEach(
-    (el) =>
-      (el.onclick = () => {
-        const m = porId.get(Number(el.dataset.m));
-        if (unir) {
-          // se elige/quita la mesa (y todo su grupo, si ya estaba unida)
-          const g = activas.filter((x) => x.principal_id === m.principal_id).map((x) => x.id);
-          const quitar = unir.has(m.id);
-          g.forEach((id) => (quitar ? unir.delete(id) : unir.add(id)));
-          return otraVez();
+  // con segundos por elegir se abre directo esa ventana; verTodo muestra la mesa completa
+  const abrirMesa = (el, verTodo = false) => {
+    const m = porId.get(Number(el.dataset.m));
+    if (unir) {
+      // se elige/quita la mesa (y todo su grupo, si ya estaba unida)
+      const g = activas.filter((x) => x.principal_id === m.principal_id).map((x) => x.id);
+      const quitar = unir.has(m.id);
+      g.forEach((id) => (quitar ? unir.delete(id) : unir.add(id)));
+      return otraVez();
+    }
+    const p = principal(m);
+    const grupo = activas.filter((x) => x.principal_id === p.id);
+    const cs = comandas.filter((c) => c.mesa_id === p.id);
+    const separar = grupo.length > 1 ? `<button class="btn bloque" id="separar">✂️ Separar mesas ${esc(p.etiqueta)}</button>` : '';
+    const conError = (f) => Promise.resolve(f).catch((e) => toast(e.message, 'error'));
+    if (!cs.length && !separar) return conError(pedirSopas(p));
+    const faltaSegundo = cs.find(sinSegundo);
+    if (faltaSegundo && !verTodo) return conError(elegirSegundos(faltaSegundo, () => abrirMesa(el, true)));
+    const total = cs.reduce((s, c) => s + porCobrarDe(c), 0);
+    const atenciones = porAtencion(cs);
+    // varias atenciones en la mesa (mesa compartida): también se puede cobrar todo junto
+    const varias = atenciones.length > 1;
+    const modal = abrirModal(`
+      <div class="pila">
+        <div class="fila entre"><h3>Mesa ${esc(p.etiqueta)} <span class="suave peq">· ${esc(p.piso)}</span></h3><button class="btn chico" data-x>✕</button></div>
+        <div class="suave">${cs.length ? `Consumo: <b>${dinero(total)}</b>${varias ? ` · ${atenciones.length} atenciones` : ''}` : 'Libre'}</div>
+        ${varias && puede('admin', 'caja') ? `<button class="btn acento bloque" id="cobrar-mesa">💵 Cobrar mesa completa (${dinero(total)})</button>` : ''}
+        ${varias ? `<button class="btn bloque" id="precuenta-mesa">🧾 Precuenta de toda la mesa (${dinero(total)})</button>` : ''}
+        ${atenciones.map((a) => bloqueAtencion(a, { mesa: true })).join('')}
+        ${cs.length
+          ? `<button class="btn bloque" data-accion="nueva-comanda" data-mesa="${p.id}" data-atencion="nueva">＋ Nueva atención (otro cliente en la mesa)</button>`
+          : `<button class="btn primario bloque" id="nuevo-pedido">＋ Nuevo pedido</button>`}
+        ${separar}
+      </div>`);
+    $('[data-x]', modal).onclick = cerrarModal;
+    const cm = $('#cobrar-mesa', modal);
+    if (cm) cm.onclick = () => abrirCobro(pendientes(cs), `Cobrar mesa ${p.etiqueta}`);
+    const pc = $('#precuenta-mesa', modal);
+    if (pc) pc.onclick = () => precuentaDe(cs.map((c) => c.id));
+    const np = $('#nuevo-pedido', modal);
+    if (np) np.onclick = () => conError(pedirSopas(p));
+    const sp = $('#separar', modal);
+    if (sp)
+      sp.onclick = async () => {
+        try {
+          await api('POST', `/api/mesas/${p.id}/separar`);
+          cerrarModal();
+          toast('Mesas separadas', 'ok');
+        } catch (e) {
+          toast(e.message, 'error');
         }
-        const p = principal(m);
-        const grupo = activas.filter((x) => x.principal_id === p.id);
-        const cs = comandas.filter((c) => c.mesa_id === p.id);
-        const separar = grupo.length > 1 ? `<button class="btn bloque" id="separar">✂️ Separar mesas ${esc(p.etiqueta)}</button>` : '';
-        if (!cs.length && !separar) return ir(`#/nueva?mesa=${p.id}`);
-        const total = cs.reduce((s, c) => s + porCobrarDe(c), 0);
-        const atenciones = porAtencion(cs);
-        // varias atenciones en la mesa (mesa compartida): también se puede cobrar todo junto
-        const varias = atenciones.length > 1;
-        const modal = abrirModal(`
-          <div class="pila">
-            <div class="fila entre"><h3>Mesa ${esc(p.etiqueta)} <span class="suave peq">· ${esc(p.piso)}</span></h3><button class="btn chico" data-x>✕</button></div>
-            <div class="suave">${cs.length ? `Consumo: <b>${dinero(total)}</b>${varias ? ` · ${atenciones.length} atenciones` : ''}` : 'Libre'}</div>
-            ${varias && puede('admin', 'caja') ? `<button class="btn acento bloque" id="cobrar-mesa">💵 Cobrar mesa completa (${dinero(total)})</button>` : ''}
-            ${varias ? `<button class="btn bloque" id="precuenta-mesa">🧾 Precuenta de toda la mesa (${dinero(total)})</button>` : ''}
-            ${atenciones.map((a) => bloqueAtencion(a, { mesa: true })).join('')}
-            ${cs.length
-              ? `<button class="btn bloque" data-accion="nueva-comanda" data-mesa="${p.id}" data-atencion="nueva">＋ Nueva atención (otro cliente en la mesa)</button>`
-              : `<button class="btn primario bloque" data-accion="nueva-comanda" data-mesa="${p.id}">＋ Nueva comanda</button>`}
-            ${separar}
-          </div>`);
-        $('[data-x]', modal).onclick = cerrarModal;
-        const cm = $('#cobrar-mesa', modal);
-        if (cm) cm.onclick = () => abrirCobro(pendientes(cs), `Cobrar mesa ${p.etiqueta}`);
-        const pc = $('#precuenta-mesa', modal);
-        if (pc) pc.onclick = () => precuentaDe(cs.map((c) => c.id));
-        const sp = $('#separar', modal);
-        if (sp)
-          sp.onclick = async () => {
-            try {
-              await api('POST', `/api/mesas/${p.id}/separar`);
-              cerrarModal();
-              toast('Mesas separadas', 'ok');
-            } catch (e) {
-              toast(e.message, 'error');
-            }
-          };
-      })
-  );
+      };
+  };
+  $$('[data-m]', main).forEach((el) => (el.onclick = () => abrirMesa(el)));
 }
 
 // Modo edición del plano (admin): arrastrar mesas y elementos, girar mesas y guardar

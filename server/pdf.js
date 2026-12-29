@@ -94,8 +94,8 @@ function qr(texto, ancho = 110) {
 }
 
 function lineasGuarnicion(it) {
-  const r = it.sopa ? [{ txt: `+ Sopa: ${it.sopa}`, cambio: false }] : it.tipo === 'menu' ? [{ txt: 'SIN SOPA', cambio: true }] : [];
-  if (it.refresco) r.push({ txt: `+ Refresco: ${it.refresco}`, cambio: false });
+  const r = it.sopa_antes ? [] : it.sopa ? [{ txt: `+ Sopa: ${it.sopa}`, cambio: false }] : it.tipo === 'menu' ? [{ txt: 'SIN SOPA', cambio: true }] : [];
+  if (it.refresco && !it.sopa_antes) r.push({ txt: `+ Refresco: ${it.refresco}`, cambio: false });
   if (it.guarnicion_defecto && !it.guarnicion_base) r.push({ txt: `SIN ${it.guarnicion_defecto.toUpperCase()}`, cambio: true });
   else if (it.guarnicion_base && it.guarnicion_defecto && it.guarnicion_base !== it.guarnicion_defecto)
     r.push({ txt: `CAMBIO: ${it.guarnicion_base} (en vez de ${it.guarnicion_defecto})`, cambio: true });
@@ -116,9 +116,14 @@ function ticketCocina(c, momento) {
     if (c.cliente) b.push(centro(c.cliente, 13, true));
   }
   // en mesa: los platos para llevar van aparte, para empacarlos (el envase no es para cocina)
-  const platos = c.items.filter((it) => it.tipo !== 'envase');
+  // y si los segundos se eligieron después de las sopas, el ticket lleva solo esa tanda
+  const platos = c.items
+    .filter((it) => it.tipo !== 'envase' && it.tanda === c.tanda)
+    // segundo pendiente: por ahora cocina solo sirve la sopa
+    .map((it) => (it.tipo === 'menu' && !it.producto_id && it.nombre.includes('segundo pendiente') ? { ...it, nombre: `SOPA: ${it.sopa}`, sopa_antes: 1, nota: [it.nota, 'segundo después'].filter(Boolean).join(' · ') } : it));
   const bebidas = platos.filter((it) => it.tipo === 'bebidas');
   const llevar = c.tipo === 'local' ? platos.filter((it) => it.para_llevar && it.tipo !== 'bebidas') : [];
+  if (c.tanda > 0) b.push(espacio(2), centro('*** SEGUNDOS ***', 14, true));
   if (c.ticket_modificado) b.push(espacio(2), centro('*** COMANDA MODIFICADA ***', 11, true));
   b.push(centro(`${String(c.enviado_en || c.creado_en).slice(11, 16)} · ${c.mozo_nombre || ''}`, 10), linea());
   const plato = (it) => {
