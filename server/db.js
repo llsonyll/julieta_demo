@@ -446,6 +446,30 @@ function sembrar() {
   return true;
 }
 
+// ---------- cierre de caja (uno por día) ----------
+// contado NULL = caja abierta. esperado guarda el efectivo que debía haber al cerrar.
+db.exec(`
+CREATE TABLE IF NOT EXISTS caja_dia (
+  fecha TEXT PRIMARY KEY,
+  inicial REAL NOT NULL DEFAULT 0,
+  esperado REAL,
+  contado REAL,
+  nota TEXT NOT NULL DEFAULT '',
+  cerrado_por INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  cerrado_en TEXT
+);
+CREATE TABLE IF NOT EXISTS caja_gastos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  fecha TEXT NOT NULL,
+  monto REAL NOT NULL CHECK (monto > 0),
+  motivo TEXT NOT NULL,
+  usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+  anulado INTEGER NOT NULL DEFAULT 0,
+  creado_en TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_caja_gastos_fecha ON caja_gastos(fecha);
+`);
+
 // ---------- respaldo diario ----------
 function respaldar(diasRetencion = 30) {
   const dir = path.join(DATA_DIR, 'respaldos');
