@@ -21,6 +21,7 @@ const S = {
   filtroCarta: 'todas',
   fechaCarta: null,
   fechaReporte: null,
+  fechaCaja: null,
   audio: null,
   ticketera: { activa: false, caja: false, autoComandas: false, pendientes: 0, errores: 0 },
 };
@@ -37,9 +38,9 @@ const ESTADO_TXT = {
 const claseEstado = (e) => (EN_COCINA.includes(e) ? 'enviado_cocina' : e);
 const ROL_TXT = { admin: 'Administrador', mozo: 'Mozo', caja: 'Caja', cocina: 'Cocina' };
 const TABS = {
-  admin: ['mesas', 'comandas', 'tickets', 'comprobantes', 'carta', 'reporte', 'admin'],
+  admin: ['mesas', 'comandas', 'tickets', 'comprobantes', 'caja', 'carta', 'reporte', 'admin'],
   mozo: ['mesas', 'comandas', 'carta'],
-  caja: ['mesas', 'comandas', 'tickets', 'comprobantes', 'reporte'],
+  caja: ['mesas', 'comandas', 'tickets', 'comprobantes', 'caja', 'reporte'],
   cocina: ['tickets', 'carta'],
 };
 // [texto, grupo, icono (trazos SVG estilo lucide)]
@@ -48,6 +49,7 @@ const TAB_INFO = {
   comandas: ['Pedidos / Comandas', 'Operaciones', '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/>'],
   tickets: ['Cocina', 'Operaciones', '<path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.46.32-.84.73-1.04a4 4 0 0 0-2.14-7.59 5 5 0 0 0-9.18 0 4 4 0 0 0-2.14 7.59c.41.2.73.58.73 1.04V20a1 1 0 0 0 1 1ZM6 17h12"/>'],
   comprobantes: ['Comprobantes SUNAT', 'Operaciones', '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 15l2 2 4-4"/>'],
+  caja: ['Cierre de caja', 'Operaciones', '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>'],
   carta: ['Cartas', 'Catálogos', '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>'],
   reporte: ['Reportes', 'Análisis', '<path d="M3 3v18h18M8 17V9M13 17V5M18 17v-3"/>'],
   admin: ['Configuración', 'Sistema', '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>'],
@@ -55,7 +57,7 @@ const TAB_INFO = {
 // Tabs disponibles según todos los roles del usuario (unión ordenada)
 function tabsDelUsuario() {
   const roles = S.me?.roles || [S.me?.rol];
-  const orden = ['mesas', 'comandas', 'tickets', 'comprobantes', 'carta', 'reporte', 'admin'];
+  const orden = ['mesas', 'comandas', 'tickets', 'comprobantes', 'caja', 'carta', 'reporte', 'admin'];
   const todos = new Set(roles.flatMap((r) => TABS[r] || []));
   return orden.filter((t) => todos.has(t));
 }
@@ -360,7 +362,7 @@ function abrirSSE() {
       }, 4000);
     }
   };
-  for (const ev of ['comandas', 'mesas', 'productos', 'turnos', 'impresora', 'sunat-descarga']) {
+  for (const ev of ['comandas', 'mesas', 'productos', 'turnos', 'impresora', 'sunat-descarga', 'caja']) {
     es.addEventListener(ev, (e) => {
       let d = {};
       try {
@@ -580,7 +582,7 @@ function renderShell() {
   try {
     colapsado = localStorage.getItem('lateral') === 'colapsado';
   } catch {}
-  const NI_LABEL = { mesas: 'Salón', comandas: 'Pedidos', tickets: 'Cocina', comprobantes: 'SUNAT', carta: 'Carta', reporte: 'Reportes', admin: 'Config' };
+  const NI_LABEL = { mesas: 'Salón', comandas: 'Pedidos', tickets: 'Cocina', comprobantes: 'SUNAT', caja: 'Caja', carta: 'Carta', reporte: 'Reportes', admin: 'Config' };
   const niTabs = tabsDelUsuario();
   const niVis = niTabs.length <= 4 ? niTabs : niTabs.slice(0, 4);
   const niOver = niTabs.length <= 4 ? [] : niTabs.slice(4);
@@ -651,6 +653,7 @@ const VISTAS = {
   mesas: { roles: ['admin', 'mozo', 'caja'], fn: vMesas, escucha: ['mesas', 'comandas'] },
   carta: { roles: ['admin', 'mozo', 'cocina', 'caja'], fn: vCarta, escucha: ['productos'] },
   reporte: { roles: ['admin', 'caja'], fn: vReporte, escucha: ['comandas', 'turnos'] },
+  caja: { roles: ['admin', 'caja'], fn: vCaja, escucha: ['caja', 'comandas'] },
   comprobantes: { roles: ['admin', 'caja'], fn: vComprobantes, escucha: ['comandas'] },
   admin: { roles: ['admin'], fn: vAdmin, escucha: ['mesas', 'productos', 'turnos'] },
 };
@@ -793,7 +796,7 @@ const porCobrarDe = (c) => c.total - (c.cobrado || 0);
 
 /** Cobrar una atención: se eligen los platos (y cuántos de cada uno) que paga este cliente; por defecto, todo */
 async function cobrarAtencion(atencionId) {
-  const cs = pendientes((await api('GET', '/api/comandas?vista=por_cobrar')).filter((c) => c.atencion_id === atencionId));
+  const cs = pendientes((await api('GET', '/api/comandas?vista=por_cobrar&antiguas=1')).filter((c) => c.atencion_id === atencionId));
   if (!cs.length) return toast('Esta atención no tiene nada por cobrar', 'error');
   const titulo = `Cobrar atención #${cs[0].atencion_numero} · ${cs[0].tipo === 'local' ? `Mesa ${cs[0].mesa_numero}` : 'Para llevar'}`;
   const items = cs.flatMap((c) => c.items);
@@ -1208,7 +1211,7 @@ const ACCIONES = {
   'precuenta-atencion': async (el) => {
     const ventana = usaTicketeraCaja() ? null : prepararVentana(); // antes del await, para que el celular no bloquee la ventana
     try {
-      const ids = (await api('GET', '/api/comandas?vista=por_cobrar')).filter((c) => c.atencion_id === Number(el.dataset.atencion)).map((c) => c.id);
+      const ids = (await api('GET', '/api/comandas?vista=por_cobrar&antiguas=1')).filter((c) => c.atencion_id === Number(el.dataset.atencion)).map((c) => c.id);
       if (!ids.length) throw new Error('No hay consumo pendiente para la precuenta');
       precuentaDe(ids, ventana);
     } catch (e) {
@@ -1410,7 +1413,7 @@ async function vComandas(main) {
   ];
   if (!filtros.some(([v]) => v === S.filtroComandas)) S.filtroComandas = 'activas';
   const f = S.filtroComandas;
-  const qs = f === 'mias' ? 'vista=activas&mias=1' : f === 'todas' ? '' : `vista=${f}`;
+  const qs = f === 'mias' ? 'vista=activas&mias=1' : f === 'todas' ? '' : f === 'por_cobrar' ? 'vista=por_cobrar&antiguas=1' : `vista=${f}`;
   const lista = await api('GET', `/api/comandas${qs ? `?${qs}` : ''}`);
   main.innerHTML = `
     <div class="pila">
@@ -1432,11 +1435,12 @@ function bloqueAtencion(cs, { mesa = false } = {}) {
   const [c] = cs;
   const porCobrar = c.atencion_id ? c.atencion_por_cobrar : cs.filter(pendiente).reduce((s, x) => s + porCobrarDe(x), 0);
   const n = c.atencion_comandas ?? cs.length;
+  const antigua = c.fecha < fechaHoy(); // quedó sin cobrar de otro día: solo se cobra
   const acciones = [];
   if (porCobrar > 0 && c.atencion_id) {
     if (puede('admin', 'caja')) acciones.push(`<button class="btn chico acento" data-accion="cobrar-atencion" data-atencion="${c.atencion_id}">💵 Cobrar</button>`);
     acciones.push(`<button class="btn chico" data-accion="precuenta-atencion" data-atencion="${c.atencion_id}">🧾 Precuenta</button>`);
-    if (c.tipo === 'local') {
+    if (c.tipo === 'local' && !antigua) {
       acciones.push(`<button class="btn chico primario" data-accion="nueva-comanda" data-mesa="${c.mesa_id}" data-atencion="${c.atencion_id}">＋ Comanda</button>`);
       acciones.push(`<button class="btn chico" data-accion="mover-atencion" data-atencion="${c.atencion_id}" data-mesa="${c.mesa_id}">⇄ Mesa</button>`);
     }
@@ -1444,7 +1448,7 @@ function bloqueAtencion(cs, { mesa = false } = {}) {
   return `
     <section class="atencion">
       <div class="atencion-cab">
-        <div><b>${c.atencion_numero ? `Atención #${c.atencion_numero}` : `Comanda #${c.numero_dia}`}</b> ${mesa ? '' : `· ${lugar(c)}`}
+        <div><b>${c.atencion_numero ? `Atención #${c.atencion_numero}` : `Comanda #${c.numero_dia}`}</b> ${mesa ? '' : `· ${lugar(c)}`}${antigua ? ` <span class="etiqueta llevar">DEL ${c.fecha.slice(8, 10)}/${c.fecha.slice(5, 7)}</span>` : ''}
           <span class="suave peq">· ${n} ${n === 1 ? 'comanda' : 'comandas'}${porCobrar ? ` · por cobrar <b>${dinero(porCobrar)}</b>` : ''}</span></div>
         <div class="fila envolver">${acciones.join('')}</div>
       </div>
@@ -1570,18 +1574,32 @@ async function vEditorComanda(main, r, esRecarga) {
     estadoOriginal: existente?.estado || 'generado',
   };
   if (existente)
-    for (const i of existente.items)
-      if (i.producto_id && porId.has(i.producto_id))
-        b.lineas.push({
-          producto_id: i.producto_id,
-          cantidad: i.cantidad,
-          nota: i.nota,
-          base: i.guarnicion_base_id || null,
-          eleccion: i.guarnicion_eleccion_id || null,
-          llevar: !!i.para_llevar,
-          envase: !!i.con_envase,
-          sinSopa: i.tipo === 'menu' && !i.sopa,
+    for (const i of existente.items) {
+      if (i.tipo === 'envase') continue; // se calcula con los platos
+      const pendiente = !i.producto_id && i.nombre === 'Menú: (segundo pendiente)';
+      if (!i.producto_id && !pendiente) {
+        toast(`"${i.nombre}" ya no existe en el catálogo: si guarda, saldrá de la comanda`, 'error', 6000);
+        continue;
+      }
+      // salió de la carta después de pedirse: se conserva en esta comanda, pero no se ofrece
+      if (!pendiente && !porId.has(i.producto_id))
+        porId.set(i.producto_id, {
+          id: i.producto_id, nombre: i.nombre.replace(/^Menú: /, ''), tipo: i.tipo, precio: i.tipo === 'menu' ? carta.precio_menu : i.precio,
+          guarnicion_base: i.guarnicion_defecto, guarnicion_base_id: guarniciones.find((g) => g.nombre === i.guarnicion_defecto)?.id || null,
+          con_eleccion: i.guarnicion_eleccion_id ? 1 : 0, disponible: 0,
         });
+      b.lineas.push({
+        ...(pendiente ? { segundo_pendiente: true } : {}),
+        producto_id: i.producto_id,
+        cantidad: i.cantidad,
+        nota: i.nota,
+        base: i.guarnicion_base_id || null,
+        eleccion: i.guarnicion_eleccion_id || null,
+        llevar: !!i.para_llevar,
+        envase: !i.para_llevar || !!i.con_envase, // en mesa no hay envase: si pasa a llevar, se cobra como en una nueva
+        sinSopa: i.tipo === 'menu' && !i.sopa,
+      });
+    }
   const lineasGuardadas = JSON.stringify(b.lineas);
   if (r.query.get('mesa')) b.tipo = 'local';
   const atencionQuery = r.query.get('atencion');
@@ -1590,13 +1608,14 @@ async function vEditorComanda(main, r, esRecarga) {
     mesas.push({ id: existente.mesa_id, numero: existente.mesa_numero, ocupada: true });
 
   const precioEnvase = carta.precio_envase ?? 1;
-  const envaseDe = (l) => (l.llevar && l.envase ? precioEnvase : 0);
+  // las bebidas para llevar van en bolsa: no cobran envase
+  const envaseDe = (l) => (l.llevar && l.envase && porId.get(l.producto_id)?.tipo !== 'bebidas' ? precioEnvase : 0);
+  const precioDe = (p, l) => (p.tipo === 'menu' && l.sinSopa ? carta.precio_sin_sopa : p.precio);
   const total = () => b.lineas.reduce((s, l) => {
-    if (l.segundo_pendiente) return s;
+    if (l.segundo_pendiente) return s + (carta.precio_menu + envaseDe(l)) * l.cantidad;
     const p = porId.get(l.producto_id);
     if (!p) return s;
-    const descuento = p.tipo === 'menu' && l.sinSopa ? (carta.descuento_sin_sopa ?? 0) : 0;
-    return s + (p.precio - descuento + envaseDe(l)) * l.cantidad;
+    return s + (precioDe(p, l) + envaseDe(l)) * l.cantidad;
   }, 0);
   const cantidadTotal = () => b.lineas.reduce((s, l) => s + l.cantidad, 0);
   const cantidadDe = (pid) => b.lineas.filter((l) => l.producto_id === pid).reduce((s, l) => s + l.cantidad, 0);
@@ -1632,7 +1651,7 @@ async function vEditorComanda(main, r, esRecarga) {
   function configurarPlato(p, idx) {
     // guarnición agotada hoy: no se puede elegir (y si es la de por defecto, no se preselecciona)
     const agotadaHoy = (id) => !!guarPorId.get(id)?.agotada;
-    const baseInicial = p.guarnicion_base_id && guarPorId.get(p.guarnicion_base_id)?.del_dia && !agotadaHoy(p.guarnicion_base_id) ? p.guarnicion_base_id : null;
+    const baseInicial = p.guarnicion_base_id && guarPorId.has(p.guarnicion_base_id) && !agotadaHoy(p.guarnicion_base_id) ? p.guarnicion_base_id : null;
     const l = idx != null ? b.lineas[idx] : { producto_id: p.id, cantidad: 1, nota: '', base: baseInicial, eleccion: null, llevar: b.tipo === 'llevar', envase: true, sinSopa: false };
     let llevar = b.tipo === 'llevar' || !!l.llevar;
     let envase = l.envase ?? true;
@@ -1640,7 +1659,8 @@ async function vEditorComanda(main, r, esRecarga) {
     let eleccion = l.eleccion;
     let sinSopa = !!l.sinSopa;
     let cantidad = l.cantidad;
-    const opcionesBase = guarniciones.filter((g) => g.del_dia);
+    // las del día, más la propia del plato (sale siempre, salvo agotada) y la ya elegida
+    const opcionesBase = guarniciones.filter((g) => g.del_dia || g.id === p.guarnicion_base_id || g.id === l.base);
     const labelBase = baseInicial ? `por defecto: ${esc(p.guarnicion_base)}` : 'del día';
     const htmlGuarnicion = p.tipo !== 'bebidas' && opcionesBase.length ? `
       <div><div class="etiqueta-campo">Guarnición (${labelBase})</div>
@@ -1667,12 +1687,12 @@ async function vEditorComanda(main, r, esRecarga) {
           ${b.tipo === 'local'
             ? `<div class="segmento compacto"><button type="button" data-llevar="0" class="${llevar ? '' : 'activo'}">🍽️ En mesa</button><button type="button" data-llevar="1" class="${llevar ? 'activo' : ''}">🥡 Para llevar</button></div>`
             : '<b>🥡 Para llevar</b>'}
-          <label class="fila ${llevar ? '' : 'oculto'}" id="campo-envase"><input type="checkbox" id="envase" ${envase ? 'checked' : ''}> Envase +${dinero(precioEnvase)} c/u</label>
+          <label class="fila ${llevar && p.tipo !== 'bebidas' ? '' : 'oculto'}" id="campo-envase"><input type="checkbox" id="envase" ${envase ? 'checked' : ''}> Envase +${dinero(precioEnvase)} c/u</label>
         </div>
         ${p.tipo === 'menu' ? `
         <div class="segmento compacto" id="toggle-sopa">
           <button type="button" data-sopa="1" class="${sinSopa ? '' : 'activo'}">🍲 Con sopa</button>
-          <button type="button" data-sopa="0" class="${sinSopa ? 'activo' : ''}">Sin sopa <span class="suave peq">−${dinero(carta.descuento_sin_sopa ?? 0)}</span></button>
+          <button type="button" data-sopa="0" class="${sinSopa ? 'activo' : ''}">Sin sopa <span class="suave peq">${dinero(carta.precio_sin_sopa)}</span></button>
         </div>` : ''}
         <label class="campo"><span>Nota para cocina (opcional)</span>
           <input id="nota-plato" value="${esc(l.nota)}" placeholder="Ej: bien cocido, sin cebolla" maxlength="150" autocomplete="off"></label>
@@ -1710,7 +1730,7 @@ async function vEditorComanda(main, r, esRecarga) {
         (x.onclick = () => {
           llevar = x.dataset.llevar === '1';
           $$('[data-llevar]', m).forEach((y) => y.classList.toggle('activo', y === x));
-          $('#campo-envase', m).classList.toggle('oculto', !llevar);
+          $('#campo-envase', m).classList.toggle('oculto', !llevar || p.tipo === 'bebidas');
         })
     );
     $('#envase', m).onchange = (e) => (envase = e.target.checked);
@@ -1798,8 +1818,7 @@ async function vEditorComanda(main, r, esRecarga) {
       .map((l, i) => {
         const p = l.segundo_pendiente ? null : porId.get(l.producto_id);
         const det = textoLinea(l);
-        const precioBase = l.segundo_pendiente ? carta.precio_menu : p.precio;
-        const precio = !l.segundo_pendiente && p?.tipo === 'menu' && l.sinSopa ? Math.max(0, precioBase - (carta.descuento_sin_sopa ?? 0)) : precioBase;
+        const precio = l.segundo_pendiente ? carta.precio_menu : precioDe(p, l);
         return `<div class="linea-pedido">
           <div class="info" data-editar-linea="${i}">
             <div class="nombre">${l.segundo_pendiente ? 'Menú: (segundo pendiente)' : esc(p.nombre)}</div>
@@ -2004,7 +2023,7 @@ async function vEditorComanda(main, r, esRecarga) {
       // de toda la atención (lo pendiente), o de esta comanda si no tiene
       const atencionId = typeof b.atencion === 'number' ? b.atencion : existente?.atencion_id;
       const ids = atencionId
-        ? (await api('GET', '/api/comandas?vista=por_cobrar')).filter((c) => c.atencion_id === atencionId).map((c) => c.id)
+        ? (await api('GET', '/api/comandas?vista=por_cobrar&antiguas=1')).filter((c) => c.atencion_id === atencionId).map((c) => c.id)
         : b.id ? [b.id] : [];
       if (!ids.length) throw new Error('Todavía no hay comandas guardadas para la precuenta');
       precuentaDe(ids, ventana);
@@ -2797,6 +2816,111 @@ async function vCarta(main) {
 }
 
 // ---------- Reporte del día ----------
+/** Cierre de caja: uno por día. Efectivo esperado = inicial + cobros en efectivo - gastos */
+const textoDiferencia = (d) => (d === 0 ? '✅ Cuadra exacto' : d > 0 ? `Sobran ${dinero(d)}` : `<span class="error-txt">Faltan ${dinero(-d)}</span>`);
+
+async function vCaja(main) {
+  const fecha = S.fechaCaja || fechaHoy();
+  const c = await api('GET', `/api/caja?fecha=${fecha}`);
+  const x = c.cierre;
+  const linea = (l, v) => `<tr><td>${l}</td><td class="num">${v}</td></tr>`;
+  const otros = c.pagos.filter((p) => p.metodo !== 'Efectivo');
+  main.innerHTML = `
+    <div class="pila">
+      <div class="fila entre envolver"><h2>Cierre de caja</h2>
+        <div class="fila no-imprimir"><input type="date" class="entrada" id="fecha-caja" aria-label="Fecha" value="${fecha}" max="${fechaHoy()}" style="width:auto">
+        <button class="btn chico" onclick="print()" aria-label="Imprimir">🖨️</button></div></div>
+      <div class="suave peq">Fecha: <b>${c.fecha}</b> · ${x ? `Cerrada a las ${hora(x.en)}${x.en.slice(0, 10) === c.fecha ? '' : ` del ${x.en.slice(0, 10)}`} por ${esc(x.por || '-')}` : 'Caja abierta'}</div>
+      ${x && x.esperado !== c.esperado ? `<div class="tarjeta error-txt">⚠️ Hubo cambios después del cierre: se cerró esperando ${dinero(x.esperado)} y ahora corresponden ${dinero(c.esperado)}. Un administrador puede reabrir la caja y volver a cerrarla.</div>` : ''}
+      ${!x && c.por_cobrar.n ? `<div class="tarjeta">⚠️ Quedan <b>${c.por_cobrar.n}</b> comanda(s) sin cobrar por <b>${dinero(c.por_cobrar.total)}</b>.</div>` : ''}
+      <div class="tarjeta"><h3>Efectivo</h3>
+        <div class="tabla-wrap"><table><tbody>
+          ${linea('Monto inicial', dinero(c.inicial))}
+          ${linea('+ Cobros en efectivo', dinero(c.efectivo))}
+          ${linea('− Gastos', dinero(c.total_gastos))}
+          ${linea('<b>Debe haber en caja</b>', `<b>${dinero(c.esperado)}</b>`)}
+          ${x ? linea('Efectivo contado', dinero(x.contado)) + linea('<b>Resultado</b>', `<b>${textoDiferencia(x.diferencia)}</b>`) : ''}
+        </tbody></table></div>
+        ${x?.nota ? `<div class="nota" style="margin-top:8px">📝 ${esc(x.nota)}</div>` : ''}
+        <div class="acciones no-imprimir">
+          ${x
+            ? puede('admin') ? '<button class="btn chico" data-caja="reabrir">Reabrir caja</button>' : ''
+            : `<button class="btn chico" data-caja="inicial">Monto inicial</button>
+               <button class="btn chico" data-caja="gasto">＋ Gasto</button>
+               <button class="btn chico primario" data-caja="cerrar">🔒 Cerrar caja</button>`}
+        </div>
+      </div>
+      <div class="tarjeta"><h3>Gastos (${dinero(c.total_gastos)})</h3>
+        ${c.gastos.length
+          ? `<div class="tabla-wrap"><table><thead><tr><th>Hora</th><th>Motivo</th><th>Registró</th><th class="num">Monto</th>${x ? '' : '<th class="no-imprimir"></th>'}</tr></thead>
+             <tbody>${c.gastos.map((g) => `<tr><td>${hora(g.creado_en)}</td><td>${esc(g.motivo)}</td><td>${esc(g.usuario || '-')}</td><td class="num">${dinero(g.monto)}</td>
+               ${x ? '' : `<td class="no-imprimir"><button class="btn chico" data-anular-gasto="${g.id}">Anular</button></td>`}</tr>`).join('')}</tbody></table></div>`
+          : '<div class="suave">Sin gastos.</div>'}
+      </div>
+      <div class="tarjeta"><h3>Otros medios de pago</h3>
+        ${otros.length
+          ? `<div class="tabla-wrap"><table><tbody>${otros.map((p) => linea(`${esc(p.metodo)} <span class="suave peq">· ${p.cobros} cobro(s)</span>`, dinero(p.total))).join('')}</tbody></table></div>`
+          : '<div class="suave">Sin cobros.</div>'}
+        <div class="fila entre" style="margin-top:8px"><b>Total cobrado (con efectivo)</b><b>${dinero(c.pagos.reduce((s, p) => s + p.total, 0))}</b></div>
+      </div>
+    </div>`;
+  $('#fecha-caja', main).onchange = (e) => {
+    S.fechaCaja = e.target.value && e.target.value !== fechaHoy() ? e.target.value : null;
+    recargarVista();
+  };
+  const moneda = S.config.moneda;
+  const acciones = {
+    inicial: () =>
+      formulario({
+        titulo: 'Monto inicial',
+        campos: [{ n: 'inicial', l: `Efectivo con que empieza la caja (${moneda})`, t: 'number', paso: '0.10' }],
+        valores: { inicial: c.inicial || '' },
+        enviar: (d) => api('PUT', '/api/caja/inicial', { fecha, inicial: d.inicial }),
+      }),
+    gasto: () =>
+      formulario({
+        titulo: 'Registrar gasto',
+        campos: [
+          { n: 'monto', l: `Monto en efectivo (${moneda})`, t: 'number', paso: '0.10' },
+          { n: 'motivo', l: 'Motivo', attrs: 'maxlength="120" placeholder="Ej: verduras del mercado"' },
+        ],
+        enviar: (d) => api('POST', '/api/caja/gastos', { fecha, monto: d.monto, motivo: d.motivo }),
+      }),
+    cerrar: () => {
+      const f = formulario({
+        titulo: 'Cerrar caja',
+        campos: [
+          { n: 'contado', l: `Efectivo contado (${moneda})`, t: 'number', paso: '0.10', ayuda: `Debe haber ${dinero(c.esperado)}` },
+          { n: 'nota', l: 'Nota (opcional)', attrs: 'maxlength="300"' },
+        ],
+        enviar: (d) => api('POST', '/api/caja/cerrar', { fecha, contado: d.contado, nota: d.nota }),
+      });
+      const contado = f.elements.contado;
+      contado.oninput = () =>
+        ($('small', contado.closest('label')).innerHTML =
+          `Debe haber ${dinero(c.esperado)}${contado.value === '' ? '' : ` · <b>${textoDiferencia(Math.round((Number(contado.value) - c.esperado) * 100) / 100)}</b>`}`);
+    },
+    reabrir: async () => {
+      if (!(await confirmar('¿Reabrir la caja? Habrá que contar y cerrar de nuevo.', { ok: 'Reabrir' }))) return;
+      await api('POST', '/api/caja/reabrir', { fecha });
+      recargarVista();
+    },
+  };
+  $$('[data-caja]', main).forEach((b) => (b.onclick = () => Promise.resolve(acciones[b.dataset.caja]()).catch((e) => toast(e.message, 'error'))));
+  $$('[data-anular-gasto]', main).forEach(
+    (b) =>
+      (b.onclick = async () => {
+        if (!(await confirmar('¿Anular este gasto?', { ok: 'Anular', peligro: true }))) return;
+        try {
+          await api('POST', `/api/caja/gastos/${b.dataset.anularGasto}/anular`);
+          recargarVista();
+        } catch (e) {
+          toast(e.message, 'error');
+        }
+      })
+  );
+}
+
 async function vReporte(main) {
   const fecha = S.fechaReporte || fechaHoy();
   const r = await api('GET', `/api/reportes/dia?fecha=${fecha}`);
@@ -3286,13 +3410,13 @@ async function adminConfiguracion(cont) {
             <span>Envase por plato para llevar</span>
             <input class="entrada" name="precio_envase" type="number" step="0.10" min="0" inputmode="decimal"
               value="${ajustes.precio_envase}" placeholder="0.00" required>
-            <small class="suave">Se suma por cada plato para llevar; el mozo puede quitarlo en cada plato. 0 = no se cobra.</small>
+            <small class="suave">Se suma por cada plato para llevar; el mozo puede quitarlo en cada plato. Las bebidas no lo cobran. 0 = no se cobra.</small>
           </label>
           <label class="campo">
-            <span>Descuento menú sin sopa</span>
-            <input class="entrada" name="descuento_sin_sopa" type="number" step="0.50" min="0" inputmode="decimal"
-              value="${ajustes.descuento_sin_sopa ?? 13}" placeholder="0.00" required>
-            <small class="suave">Rebaja al precio del menú cuando el cliente no quiere sopa.</small>
+            <span>Precio del menú sin sopa</span>
+            <input class="entrada" name="precio_sin_sopa" type="number" step="0.50" min="0" inputmode="decimal"
+              value="${ajustes.precio_sin_sopa ?? 13}" placeholder="0.00" required>
+            <small class="suave">Lo que se cobra por el menú cuando el cliente no quiere sopa.</small>
           </label>
           <button class="btn primario" type="submit">Guardar</button>
         </form>
@@ -3303,7 +3427,7 @@ async function adminConfiguracion(cont) {
   $('#form-config', cont).onsubmit = async (e) => {
     e.preventDefault();
     try {
-      await api('PUT', '/api/ajustes', { precio_menu: e.target.precio_menu.value, precio_envase: e.target.precio_envase.value, descuento_sin_sopa: e.target.descuento_sin_sopa.value });
+      await api('PUT', '/api/ajustes', { precio_menu: e.target.precio_menu.value, precio_envase: e.target.precio_envase.value, precio_sin_sopa: e.target.precio_sin_sopa.value });
       toast('Configuración guardada', 'ok');
     } catch (err) {
       toast(err.message, 'error');

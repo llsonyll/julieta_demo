@@ -653,9 +653,9 @@ const precioEnvase = () => {
   const v = db.prepare("SELECT valor FROM ajustes WHERE clave = 'precio_envase'").get()?.valor;
   return v === undefined ? 1 : Number(v) || 0;
 };
-// descuento al pedir el menú sin sopa; S/ 13 hasta que se configure otro
-const descuentoSinSopa = () => {
-  const v = db.prepare("SELECT valor FROM ajustes WHERE clave = 'descuento_sin_sopa'").get()?.valor;
+// precio del menú sin sopa; S/ 13 hasta que se configure otro
+const precioSinSopa = () => {
+  const v = db.prepare("SELECT valor FROM ajustes WHERE clave = 'precio_sin_sopa'").get()?.valor;
   return v === undefined ? 13 : Number(v) || 0;
 };
 const guardarAjuste = (clave, valor) =>
@@ -763,13 +763,14 @@ app.delete(
   ruta((req) => {
     const id = Number(req.params.id);
     // las ventas guardan nombre y precio del plato: borrarlo no cambia comandas, cobros ni reportes.
-    // Solo se impide si está en una comanda sin cobrar (al editarla se perdería esa línea).
+    // Solo se impide si está en una comanda de hoy sin cobrar (al editarla se perdería esa línea);
+    // las de días anteriores ya no se listan y bloquearían el plato para siempre.
     const abierta = db
       .prepare(
         `SELECT c.numero_dia FROM comanda_items i JOIN comandas c ON c.id = i.comanda_id
-         WHERE i.producto_id = ? AND c.pagada = 0 AND c.estado <> 'cancelado' LIMIT 1`
+         WHERE i.producto_id = ? AND c.fecha = ? AND c.pagada = 0 AND c.estado <> 'cancelado' LIMIT 1`
       )
-      .get(id);
+      .get(id, hoy());
     if (abierta) fail(409, `El plato está en la comanda #${abierta.numero_dia}, que aún no se cobra. Elimínelo cuando se cobre, o márquelo inactivo.`);
     if (!db.prepare('DELETE FROM productos WHERE id = ?').run(id).changes) fail(404, 'Plato no encontrado');
     emitir('productos');
@@ -796,7 +797,7 @@ function cartaDelDia(fecha, completo) {
     fecha,
     precio_menu: precioMenu(),
     precio_envase: precioEnvase(),
-    descuento_sin_sopa: descuentoSinSopa(),
+    precio_sin_sopa: precioSinSopa(),
     sopa,
     refresco,
     sopas: productos.filter((p) => p.tipo === 'menu' && p.menu_rol === 'sopa' && (completo || p.en_carta)),
@@ -853,7 +854,7 @@ app.post(
 app.get(
   '/api/ajustes',
   rol('admin'),
-  ruta(() => ({ precio_menu: precioMenu(), precio_envase: precioEnvase(), descuento_sin_sopa: descuentoSinSopa() }))
+  ruta(() => ({ precio_menu: precioMenu(), precio_envase: precioEnvase(), precio_sin_sopa: precioSinSopa() }))
 );
 
 // Configuración: { precio_menu?, precio_envase? }
@@ -866,10 +867,10 @@ app.put(
       if (req.body[k] === '' || !Number.isFinite(n) || n < 0) fail(400, 'Precio inválido');
       return redondear(n);
     };
-    const cambios = ['precio_menu', 'precio_envase', 'descuento_sin_sopa'].filter((k) => req.body[k] !== undefined).map((k) => [k, precio(k)]);
+    const cambios = ['precio_menu', 'precio_envase', 'precio_sin_sopa'].filter((k) => req.body[k] !== undefined).map((k) => [k, precio(k)]);
     tx(() => cambios.forEach(([k, v]) => guardarAjuste(k, v)));
     emitir('productos');
-    return { precio_menu: precioMenu(), precio_envase: precioEnvase(), descuento_sin_sopa: descuentoSinSopa() };
+    return { precio_menu: precioMenu(), precio_envase: precioEnvase(), precio_sin_sopa: precioSinSopa() };
   })
 );
 
@@ -1003,9 +1004,10 @@ app.get(
   '/api/comandas',
   ruta((req) => {
     const fecha = esFecha(req.query.fecha) ? req.query.fecha : hoy();
-    const where = ['c.fecha = ?'];
-    const params = [fecha];
     const vista = soloCocina(req.user) ? 'cocina' : req.query.vista;
+    // por cobrar con antiguas=1: también las que quedaron sin cobrar en días anteriores
+    const where = [vista === 'por_cobrar' && req.query.antiguas === '1' ? 'c.fecha <= ?' : 'c.fecha = ?'];
+    const params = [fecha];
     if (vista === 'cocina') where.push(SQL_EN_COCINA);
     else if (vista === 'activas') where.push("c.estado NOT IN ('entregado','cancelado')");
     else if (vista === 'por_cobrar') where.push("c.estado <> 'cancelado' AND c.pagada = 0");
@@ -1024,9 +1026,12 @@ app.get(
 
 app.get('/api/comandas/:id', ruta((req) => comandaVisible(req)));
 
+const SEGUNDO_PENDIENTE = 'Menú: (segundo pendiente)';
+
 // Valida los ítems y toma nombres/precios del catálogo
-/** tipoComanda 'llevar': todos los platos van para llevar. Agrega al final una línea "Envase" por los platos que lo cobran. */
-function prepararItems(itemsBody, tipoComanda) {
+/** tipoComanda 'llevar': todos los platos van para llevar. Agrega al final una línea "Envase" por los platos que lo cobran.
+ *  previos: { producto_id: cantidad } que la comanda ya tenía; esos platos se conservan aunque hayan salido de la carta o se agotaran. */
+function prepararItems(itemsBody, tipoComanda, previos = new Map()) {
   if (!Array.isArray(itemsBody) || !itemsBody.length) fail(400, 'Agregue al menos un plato');
   const getP = db.prepare(`${SQL_PRODUCTO} WHERE p.id = ?`);
   const getG = db.prepare('SELECT * FROM guarniciones WHERE id = ?');
@@ -1036,6 +1041,7 @@ function prepararItems(itemsBody, tipoComanda) {
   };
   const sopa = unicoDelDia(hoy(), 'sopa');
   const refresco = unicoDelDia(hoy(), 'refresco');
+  const deHoy = db.prepare('SELECT 1 FROM menu_dia WHERE fecha = ? AND producto_id = ?');
   const items = itemsBody.map((it) => {
     // Segundo pendiente: menú anotado pero el cliente aún no eligió el segundo
     if (it.segundo_pendiente) {
@@ -1044,7 +1050,7 @@ function prepararItems(itemsBody, tipoComanda) {
       const cantidad = Math.max(1, Math.min(99, parseInt(it.cantidad, 10) || 1));
       return {
         producto_id: null,
-        nombre: 'Menú: (segundo pendiente)',
+        nombre: SEGUNDO_PENDIENTE,
         tipo: 'menu',
         precio: precioMenu(),
         sopa: sopa.nombre,
@@ -1061,13 +1067,14 @@ function prepararItems(itemsBody, tipoComanda) {
       };
     }
     const p = getP.get(Number(it.producto_id));
-    if (!p || !p.activo) fail(400, 'Uno de los platos ya no existe');
+    if (!p || (!p.activo && !previos.has(p.id))) fail(400, 'Uno de los platos ya no existe');
     const cantidad = Math.max(1, Math.min(99, parseInt(it.cantidad, 10) || 1));
     // Menú: se elige el segundo, la sopa y el refresco del día van incluidos y se cobra el precio fijo
     const esMenu = p.tipo === 'menu';
     if (esMenu && UNICOS_DIA.includes(p.menu_rol)) fail(400, `"${p.nombre}" va incluido en el menú: elija un segundo`);
     if (esMenu && !sopa) fail(400, 'Hoy no hay menú (falta elegir la sopa del día)');
     if (esMenu && !precioMenu()) fail(400, 'Falta poner el precio del menú (Gestión → Carta del día)');
+    if (esMenu && p.menu_rol === 'variable' && !previos.has(p.id) && !deHoy.get(hoy(), p.id)) fail(400, `"${p.nombre}" no sale en el menú de hoy`);
     const sinSopa = esMenu && bool(it.sin_sopa);
 
     // Guarnición base: la del plato, salvo que se cambie por otra o se quite (null)
@@ -1097,7 +1104,7 @@ function prepararItems(itemsBody, tipoComanda) {
       producto_id: p.id,
       nombre: esMenu ? `Menú: ${p.nombre}` : p.nombre,
       tipo: p.tipo,
-      precio: esMenu ? (sinSopa ? Math.max(0, precioMenu() - descuentoSinSopa()) : precioMenu()) : p.precio,
+      precio: esMenu ? (sinSopa ? precioSinSopa() : precioMenu()) : p.precio,
       sopa: esMenu && !sinSopa ? sopa.nombre : '',
       refresco: esMenu && refresco ? refresco.nombre : '',
       cantidad,
@@ -1108,9 +1115,14 @@ function prepararItems(itemsBody, tipoComanda) {
       guarnicion_defecto: p.guarnicion_base_id ? defecto : '',
       guarnicion_eleccion_id: eleccion.id,
       guarnicion_eleccion: eleccion.nombre,
-      ...llevarYEnvase(it, tipoComanda),
+      ...llevarYEnvase(it, tipoComanda, p.tipo),
     };
   });
+  for (const it of items) {
+    if (it.disponible) continue;
+    const pedidos = items.filter((x) => x.producto_id === it.producto_id).reduce((s, x) => s + x.cantidad, 0);
+    if (pedidos > (previos.get(it.producto_id) || 0)) fail(400, `"${it.nombre}" está agotado`);
+  }
   const envases = items.filter((it) => it.con_envase).reduce((s, it) => s + it.cantidad, 0);
   const precio = precioEnvase();
   if (envases && precio > 0)
@@ -1122,10 +1134,10 @@ function prepararItems(itemsBody, tipoComanda) {
   return items;
 }
 
-// por defecto: en mesa; si va para llevar, con envase salvo que se quite
-function llevarYEnvase(it, tipoComanda) {
+// por defecto: en mesa; si va para llevar, con envase salvo que se quite. Las bebidas van en bolsa: nunca lo cobran
+function llevarYEnvase(it, tipoComanda, tipoPlato) {
   const para_llevar = tipoComanda === 'llevar' || bool(it.para_llevar) ? 1 : 0;
-  return { para_llevar, con_envase: para_llevar && (it.con_envase === undefined || bool(it.con_envase)) ? 1 : 0 };
+  return { para_llevar, con_envase: para_llevar && tipoPlato !== 'bebidas' && (it.con_envase === undefined || bool(it.con_envase)) ? 1 : 0 };
 }
 
 function validarCabecera(b) {
@@ -1139,18 +1151,30 @@ function validarCabecera(b) {
   return { tipo, mesa_id, mesa_etiqueta: mesa_id ? etiquetaGrupo(mesa_id) : '', cliente: texto(b.cliente, 80), nota: texto(b.nota, 300) };
 }
 
+const esSegundoPendiente = (it) => it.tipo === 'menu' && !it.producto_id && it.nombre === SEGUNDO_PENDIENTE;
+function exigirSegundos(items) {
+  if (items.some(esSegundoPendiente)) fail(400, 'Elija el segundo de todos los menús antes de enviar a cocina');
+}
+
 function guardarItems(comandaId, items) {
+  // al editar, un plato ya entregado sigue entregado si no cambió ni se pidieron más
+  const firma = (it) => JSON.stringify([it.producto_id, it.nombre, it.nota, it.guarnicion_base_id, it.guarnicion_eleccion_id, it.sopa, it.para_llevar]);
+  const entregados = db.prepare('SELECT * FROM comanda_items WHERE comanda_id = ? AND entregado = 1').all(comandaId);
+  const yaEntregado = (it) => {
+    const i = entregados.findIndex((e) => firma(e) === firma(it) && it.cantidad <= e.cantidad);
+    return i < 0 ? 0 : (entregados.splice(i, 1), 1);
+  };
   db.prepare('DELETE FROM comanda_items WHERE comanda_id = ?').run(comandaId);
   const ins = db.prepare(
     `INSERT INTO comanda_items (comanda_id, producto_id, nombre, tipo, precio, cantidad, nota,
-       guarnicion_base_id, guarnicion_base, guarnicion_defecto, guarnicion_eleccion_id, guarnicion_eleccion, sopa, refresco, para_llevar, con_envase)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+       guarnicion_base_id, guarnicion_base, guarnicion_defecto, guarnicion_eleccion_id, guarnicion_eleccion, sopa, refresco, para_llevar, con_envase, entregado)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
   );
   let total = 0;
   for (const it of items) {
     ins.run(comandaId, it.producto_id, it.nombre, it.tipo, it.precio, it.cantidad, it.nota,
       it.guarnicion_base_id, it.guarnicion_base, it.guarnicion_defecto, it.guarnicion_eleccion_id, it.guarnicion_eleccion, it.sopa, it.refresco,
-      it.para_llevar, it.con_envase);
+      it.para_llevar, it.con_envase, yaEntregado(it));
     total += it.precio * it.cantidad;
   }
   db.prepare('UPDATE comandas SET total = ?, actualizado_en = ? WHERE id = ?').run(redondear(total), ahora(), comandaId);
@@ -1212,9 +1236,9 @@ function actualizarAtencion(id) {
   else db.prepare("UPDATE atenciones SET estado = 'cerrada', cerrado_en = COALESCE(cerrado_en, ?) WHERE id = ?").run(ahora(), id);
 }
 
-// mesa unida sin nada pendiente: se separa sola
+// mesa unida sin nada pendiente de hoy: se separa sola
 function separarSiLibre(mesaId) {
-  if (mesaId && !db.prepare("SELECT 1 FROM comandas WHERE mesa_id = ? AND pagada = 0 AND estado <> 'cancelado' LIMIT 1").get(mesaId))
+  if (mesaId && !db.prepare("SELECT 1 FROM comandas WHERE mesa_id = ? AND fecha = ? AND pagada = 0 AND estado <> 'cancelado' LIMIT 1").get(mesaId, hoy()))
     separarGrupo(mesaId);
 }
 
@@ -1244,10 +1268,7 @@ app.post(
   ruta((req) => {
     const cab = validarCabecera(req.body);
     const items = prepararItems(req.body.items, cab.tipo);
-    const agotado = items.find((i) => !i.disponible);
-    if (agotado) fail(400, `"${agotado.nombre}" está agotado`);
-    if (req.body.enviar && items.some((it) => it.tipo === 'menu' && !it.producto_id))
-      fail(400, 'Elija el segundo de todos los menús antes de enviar a cocina');
+    if (req.body.enviar) exigirSegundos(items);
     const mozoId = req.user.id;
     const id = tx(() => {
       const fecha = hoy();
@@ -1279,9 +1300,10 @@ app.put(
     const editable = c.estado === 'generado' || (['admin', 'mozo'].some((r) => req.user.roles.includes(r)) && !['entregado', 'cancelado'].includes(c.estado));
     if (!editable) fail(400, 'Solo se pueden editar comandas que aún no se enviaron a cocina');
     const cab = validarCabecera(req.body);
-    const items = prepararItems(req.body.items, cab.tipo);
-    if (req.body.enviar && items.some((it) => it.tipo === 'menu' && !it.producto_id))
-      fail(400, 'Elija el segundo de todos los menús antes de enviar a cocina');
+    const previos = new Map();
+    for (const it of c.items) if (it.producto_id) previos.set(it.producto_id, (previos.get(it.producto_id) || 0) + it.cantidad);
+    const items = prepararItems(req.body.items, cab.tipo, previos);
+    if (req.body.enviar || c.estado !== 'generado') exigirSegundos(items);
     tx(() => {
       const actual = db.prepare('SELECT * FROM atenciones WHERE id = ?').get(c.atencion_id);
       const atencionId = elegirAtencion(cab, req.body, actual);
@@ -1311,11 +1333,13 @@ app.post(
     const permitidos = TRANSICIONES[c.estado]?.[nuevo];
     if (!req.user.roles.includes('admin') && !(permitidos && permitidos.some((r) => req.user.roles.includes(r)))) fail(403, 'No puede hacer ese cambio de estado');
     if (nuevo === 'cancelado' && c.cobrado > 0) fail(400, 'Anule primero el cobro');
+    if (nuevo !== 'cancelado' && nuevo !== 'generado') exigirSegundos(c.items);
     tx(() => {
       registrarEstado(c.id, nuevo, req.user.id);
       if (nuevo === 'entregado')
         db.prepare("UPDATE comanda_items SET entregado = 1 WHERE comanda_id = ? AND tipo != 'envase'").run(c.id);
       actualizarAtencion(c.atencion_id);
+      if (nuevo === 'cancelado') separarSiLibre(c.mesa_id);
     });
     notificarComanda(c.id, 'estado');
     if (nuevo === 'cancelado') impresora.descartarPendientes('comanda', c.id);
@@ -1359,6 +1383,7 @@ app.delete(
     tx(() => {
       db.prepare('DELETE FROM comandas WHERE id = ?').run(c.id);
       actualizarAtencion(c.atencion_id);
+      separarSiLibre(c.mesa_id);
     });
     impresora.descartarPendientes('comanda', c.id);
     notificarComanda(c.id, 'eliminada');
@@ -2120,13 +2145,7 @@ app.get(
       )
       .all(fecha, fecha);
 
-    const pagos = db
-      .prepare(
-        `SELECT p.metodo, COUNT(DISTINCT p.cobro_id) AS cobros, COALESCE(SUM(p.monto),0) AS total
-         FROM cobro_pagos p JOIN cobros co ON co.id = p.cobro_id WHERE co.fecha = ? AND co.anulado = 0
-         GROUP BY p.metodo ORDER BY total DESC`
-      )
-      .all(fecha);
+    const pagos = pagosDelDia(fecha);
 
     const empleados = db
       .prepare(
@@ -2162,6 +2181,139 @@ app.get(
   })
 );
 
+// ---------------- cierre de caja ----------------
+function pagosDelDia(fecha) {
+  return db
+    .prepare(
+      `SELECT p.metodo, COUNT(DISTINCT p.cobro_id) AS cobros, COALESCE(SUM(p.monto),0) AS total
+       FROM cobro_pagos p JOIN cobros co ON co.id = p.cobro_id WHERE co.fecha = ? AND co.anulado = 0
+       GROUP BY p.metodo ORDER BY total DESC`
+    )
+    .all(fecha);
+}
+
+/** Efectivo esperado = inicial + cobros en efectivo (sin el vuelto) - gastos */
+function cajaDelDia(fecha) {
+  const c = db
+    .prepare('SELECT c.*, u.nombre AS cerrado_por_nombre FROM caja_dia c LEFT JOIN usuarios u ON u.id = c.cerrado_por WHERE c.fecha = ?')
+    .get(fecha);
+  const gastos = db
+    .prepare(
+      `SELECT g.id, g.monto, g.motivo, g.creado_en, u.nombre AS usuario FROM caja_gastos g
+       LEFT JOIN usuarios u ON u.id = g.usuario_id WHERE g.fecha = ? AND g.anulado = 0 ORDER BY g.id`
+    )
+    .all(fecha);
+  const pagos = pagosDelDia(fecha);
+  const inicial = c?.inicial ?? 0;
+  const efectivo = redondear(pagos.find((p) => p.metodo === 'Efectivo')?.total ?? 0);
+  const total_gastos = redondear(gastos.reduce((s, g) => s + g.monto, 0));
+  const cerrada = !!c?.cerrado_en;
+  const porCobrar = db
+    .prepare(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(c.total - COALESCE(cc.importe, 0)), 0) AS total FROM comandas c
+       LEFT JOIN comanda_cobrado cc ON cc.comanda_id = c.id WHERE c.fecha = ? AND c.pagada = 0 AND c.estado <> 'cancelado'`
+    )
+    .get(fecha);
+  return {
+    fecha,
+    inicial,
+    efectivo,
+    pagos,
+    gastos,
+    total_gastos,
+    esperado: redondear(inicial + efectivo - total_gastos),
+    por_cobrar: { n: porCobrar.n, total: redondear(porCobrar.total) },
+    cierre: cerrada
+      ? { esperado: c.esperado, contado: c.contado, diferencia: redondear(c.contado - c.esperado), nota: c.nota, por: c.cerrado_por_nombre, en: c.cerrado_en }
+      : null,
+  };
+}
+// Se puede trabajar la caja de un día anterior (si se olvidó cerrarla), nunca la de uno futuro
+const fechaCaja = (v) => {
+  const f = esFecha(v) ? v : hoy();
+  if (f > hoy()) fail(400, 'No se puede usar una fecha futura');
+  return f;
+};
+const montoCaja = (v, minimo) => {
+  const n = redondear(Number(v));
+  if (v === '' || v === null || v === undefined || !Number.isFinite(n) || n < minimo) fail(400, 'Monto inválido');
+  return n;
+};
+const exigirCajaAbierta = (fecha) => {
+  if (db.prepare('SELECT 1 FROM caja_dia WHERE fecha = ? AND cerrado_en IS NOT NULL').get(fecha)) fail(409, 'La caja de ese día ya está cerrada');
+};
+const respuestaCaja = (fecha) => {
+  emitir('caja');
+  return cajaDelDia(fecha);
+};
+
+app.get('/api/caja', rol('admin', 'caja'), ruta((req) => cajaDelDia(fechaCaja(req.query.fecha))));
+
+app.put(
+  '/api/caja/inicial',
+  rol('admin', 'caja'),
+  ruta((req) => {
+    const fecha = fechaCaja(req.body.fecha);
+    const inicial = montoCaja(req.body.inicial, 0);
+    exigirCajaAbierta(fecha);
+    db.prepare('INSERT INTO caja_dia (fecha, inicial) VALUES (?,?) ON CONFLICT(fecha) DO UPDATE SET inicial = excluded.inicial').run(fecha, inicial);
+    return respuestaCaja(fecha);
+  })
+);
+
+app.post(
+  '/api/caja/gastos',
+  rol('admin', 'caja'),
+  ruta((req) => {
+    const fecha = fechaCaja(req.body.fecha);
+    const monto = montoCaja(req.body.monto, 0.01);
+    const motivo = texto(req.body.motivo, 120);
+    if (!motivo) fail(400, 'Escriba el motivo del gasto');
+    exigirCajaAbierta(fecha);
+    db.prepare('INSERT INTO caja_gastos (fecha, monto, motivo, usuario_id, creado_en) VALUES (?,?,?,?,?)').run(fecha, monto, motivo, req.user.id, ahora());
+    return respuestaCaja(fecha);
+  })
+);
+
+app.post(
+  '/api/caja/gastos/:id/anular',
+  rol('admin', 'caja'),
+  ruta((req) => {
+    const g = db.prepare('SELECT * FROM caja_gastos WHERE id = ? AND anulado = 0').get(Number(req.params.id));
+    if (!g) fail(404, 'Gasto no encontrado');
+    exigirCajaAbierta(g.fecha);
+    db.prepare('UPDATE caja_gastos SET anulado = 1 WHERE id = ?').run(g.id);
+    return respuestaCaja(g.fecha);
+  })
+);
+
+app.post(
+  '/api/caja/cerrar',
+  rol('admin', 'caja'),
+  ruta((req) => {
+    const fecha = fechaCaja(req.body.fecha);
+    const contado = montoCaja(req.body.contado, 0);
+    exigirCajaAbierta(fecha);
+    db.prepare(
+      `INSERT INTO caja_dia (fecha, esperado, contado, nota, cerrado_por, cerrado_en) VALUES (?,?,?,?,?,?)
+       ON CONFLICT(fecha) DO UPDATE SET esperado = excluded.esperado, contado = excluded.contado, nota = excluded.nota,
+         cerrado_por = excluded.cerrado_por, cerrado_en = excluded.cerrado_en`
+    ).run(fecha, cajaDelDia(fecha).esperado, contado, texto(req.body.nota, 300), req.user.id, ahora());
+    return respuestaCaja(fecha);
+  })
+);
+
+app.post(
+  '/api/caja/reabrir',
+  rol('admin'),
+  ruta((req) => {
+    const fecha = fechaCaja(req.body.fecha);
+    const r = db.prepare('UPDATE caja_dia SET esperado = NULL, contado = NULL, cerrado_por = NULL, cerrado_en = NULL WHERE fecha = ? AND cerrado_en IS NOT NULL').run(fecha);
+    if (!r.changes) fail(400, 'La caja de ese día no está cerrada');
+    return respuestaCaja(fecha);
+  })
+);
+
 // ---------------- archivos estáticos y errores ----------------
 app.use('/api', (req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));
 app.use(express.static(path.join(__dirname, '..', 'public'), { extensions: ['html'] }));
@@ -2172,6 +2324,32 @@ app.use((err, req, res, next) => {
   if (status >= 500) console.error(err);
   res.status(status).json({ error: status >= 500 ? 'Error interno del servidor' : err.message });
 });
+
+// ---------------- comandas antiguas sin cobrar ----------------
+// De días anteriores se conservan las MAX_ANTIGUAS más recientes; el resto se cancela (no se borra: queda en el historial).
+// Nunca toca las de hoy ni las que tienen algún cobro.
+const MAX_ANTIGUAS = 10;
+function limpiarAntiguas() {
+  const sobrantes = db
+    .prepare(
+      `SELECT c.id, c.atencion_id, c.mesa_id FROM comandas c
+       WHERE c.fecha < ? AND c.pagada = 0 AND c.estado <> 'cancelado' ORDER BY c.id DESC LIMIT -1 OFFSET ?`
+    )
+    .all(hoy(), MAX_ANTIGUAS)
+    .filter((c) => !db.prepare('SELECT 1 FROM comanda_cobrado WHERE comanda_id = ? AND importe > 0').get(c.id));
+  if (!sobrantes.length) return;
+  tx(() => {
+    for (const c of sobrantes) {
+      registrarEstado(c.id, 'cancelado', null);
+      actualizarAtencion(c.atencion_id);
+      separarSiLibre(c.mesa_id);
+      impresora.descartarPendientes('comanda', c.id);
+    }
+  });
+  console.log(`Comandas antiguas sin cobrar canceladas: ${sobrantes.length} (se conservan las ${MAX_ANTIGUAS} más recientes)`);
+  emitir('comandas', { accion: 'limpieza' });
+  emitir('mesas');
+}
 
 // ---------------- arranque ----------------
 if (sembrar()) {
@@ -2188,12 +2366,14 @@ try {
 } catch (e) {
   console.error('No se pudo crear el respaldo:', e.message);
 }
+limpiarAntiguas(); // después del respaldo
 setInterval(() => {
   try {
     respaldar(CONFIG.diasRespaldo);
   } catch (e) {
     console.error('Respaldo fallido:', e.message);
   }
+  limpiarAntiguas();
 }, 60 * 60 * 1000).unref();
 
 app.listen(PUERTO, '0.0.0.0', () => {
