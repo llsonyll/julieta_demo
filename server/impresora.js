@@ -54,6 +54,7 @@ const POR_DEFECTO = {
   cortar: true,
   logo: true,
   autoComandas: true, // imprimir cada comanda al enviarla a cocina
+  autoSopas: true, // sopas pedidas antes que los segundos: sacar su ticket (también sin ticketera)
   caja: true, // precuenta y comprobante también salen por la ticketera
   copiasComanda: 1,
 };
@@ -84,7 +85,7 @@ function guardarAjustes(b) {
   if (b.puertoRed !== undefined) a.puertoRed = parseInt(b.puertoRed, 10) || 9100;
   if (b.columnas !== undefined) a.columnas = [32, 42, 48].includes(Number(b.columnas)) ? Number(b.columnas) : 48;
   if (b.pagina !== undefined) a.pagina = b.pagina === 'wpc1252' ? 'wpc1252' : 'cp850';
-  for (const k of ['cortar', 'logo', 'autoComandas', 'caja']) if (b[k] !== undefined) a[k] = si(b[k]);
+  for (const k of ['cortar', 'logo', 'autoComandas', 'autoSopas', 'caja']) if (b[k] !== undefined) a[k] = si(b[k]);
   if (b.copiasComanda !== undefined) a.copiasComanda = Math.max(1, Math.min(3, parseInt(b.copiasComanda, 10) || 1));
 
   if (a.modo === 'com' && !/^COM\d{1,3}$/.test(a.puerto)) throw new Error('Indique el puerto COM de la impresora (ej: COM5)');
@@ -125,6 +126,7 @@ function resumen() {
     activa: a.modo !== 'ninguna',
     caja: a.modo !== 'ninguna' && a.caja,
     autoComandas: a.modo !== 'ninguna' && a.autoComandas,
+    autoSopas: a.autoSopas,
     modo: a.modo,
     pendientes: c.pendientes || 0,
     errores: c.errores || 0,

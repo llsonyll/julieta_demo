@@ -358,12 +358,14 @@ function listarMesas() {
            WHERE c.mesa_id = m.id AND c.fecha = ? AND c.estado <> 'cancelado' AND c.pagada = 0) AS por_cobrar,
         (SELECT COUNT(*) FROM comandas c WHERE c.mesa_id = m.id AND c.fecha = ?
            AND c.estado NOT IN ('cancelado','entregado') AND c.pagada = 0) AS por_entregar,
+        (SELECT COALESCE(SUM(i.cantidad), 0) FROM comanda_items i JOIN comandas c ON c.id = i.comanda_id WHERE c.mesa_id = m.id AND c.fecha = ?
+           AND c.estado NOT IN ('cancelado','entregado') AND c.pagada = 0 AND i.nombre = ?) AS segundos_pendientes,
         (SELECT MIN(c.creado_en) FROM comandas c WHERE c.mesa_id = m.id AND c.fecha = ?
            AND c.estado <> 'cancelado' AND c.pagada = 0) AS ocupada_desde
        FROM mesas m
        ORDER BY CAST(m.numero AS INTEGER), m.numero`
     )
-    .all(hoy(), hoy(), hoy(), hoy())
+    .all(hoy(), hoy(), hoy(), hoy(), SEGUNDO_PENDIENTE, hoy())
     .map((m) => ({ ...m, ocupada: m.comandas_abiertas > 0 }));
   const porId = new Map(mesas.map((m) => [m.id, m]));
   for (const m of mesas) m.principal_id = m.unida_a && porId.has(m.unida_a) ? m.unida_a : m.id;
@@ -1153,8 +1155,12 @@ function validarCabecera(b) {
 
 const esSegundoPendiente = (it) => it.tipo === 'menu' && !it.producto_id && it.nombre === SEGUNDO_PENDIENTE;
 function exigirSegundos(items) {
-  if (items.some(esSegundoPendiente)) fail(400, 'Elija el segundo de todos los menús antes de enviar a cocina');
+  if (items.some(esSegundoPendiente)) fail(400, 'Faltan segundos por elegir');
 }
+
+// Gestión → Impresora: una comanda que solo tiene sopas puede no sacar ticket (cocina recibe solo los segundos)
+const sopasSinTicket = (id) =>
+  !impresora.ajustes().autoSopas && obtenerComanda(id).items.filter((it) => it.tipo !== 'envase').every(esSegundoPendiente);
 
 function guardarItems(comandaId, items) {
   // al editar, un plato ya entregado sigue entregado si no cambió ni se pidieron más
@@ -1177,14 +1183,15 @@ function guardarItems(comandaId, items) {
       it.para_llevar, it.con_envase, yaEntregado(it));
     total += it.precio * it.cantidad;
   }
-  db.prepare('UPDATE comandas SET total = ?, actualizado_en = ? WHERE id = ?').run(redondear(total), ahora(), comandaId);
+  // recién guardada o editada: el ticket vuelve a llevar todo
+  db.prepare('UPDATE comandas SET total = ?, tanda = 0, actualizado_en = ? WHERE id = ?').run(redondear(total), ahora(), comandaId);
 }
 
 function registrarEstado(comandaId, estado, usuarioId) {
   db.prepare('UPDATE comandas SET estado = ?, actualizado_en = ? WHERE id = ?').run(estado, ahora(), comandaId);
   db.prepare('INSERT INTO comanda_historial (comanda_id, estado, usuario_id, fecha) VALUES (?,?,?,?)').run(comandaId, estado, usuarioId, ahora());
   // al enviarse a cocina queda pendiente de imprimir su ticket
-  if (estado === 'enviado_cocina') db.prepare('UPDATE comandas SET ticket_impreso = 0 WHERE id = ?').run(comandaId);
+  if (estado === 'enviado_cocina') db.prepare('UPDATE comandas SET ticket_impreso = ? WHERE id = ?').run(sopasSinTicket(comandaId) ? 1 : 0, comandaId);
 }
 
 function notificarComanda(id, accion) {
@@ -1268,7 +1275,6 @@ app.post(
   ruta((req) => {
     const cab = validarCabecera(req.body);
     const items = prepararItems(req.body.items, cab.tipo);
-    if (req.body.enviar) exigirSegundos(items);
     const mozoId = req.user.id;
     const id = tx(() => {
       const fecha = hoy();
@@ -1303,7 +1309,7 @@ app.put(
     const previos = new Map();
     for (const it of c.items) if (it.producto_id) previos.set(it.producto_id, (previos.get(it.producto_id) || 0) + it.cantidad);
     const items = prepararItems(req.body.items, cab.tipo, previos);
-    if (req.body.enviar || c.estado !== 'generado') exigirSegundos(items);
+    const sinTicket = sopasSinTicket(c.id); // cocina aún no recibió nada: no hay ticket que corregir
     tx(() => {
       const actual = db.prepare('SELECT * FROM atenciones WHERE id = ?').get(c.atencion_id);
       const atencionId = elegirAtencion(cab, req.body, actual);
@@ -1314,10 +1320,49 @@ app.put(
       if (atencionId !== c.atencion_id) actualizarAtencion(c.atencion_id);
       guardarItems(c.id, items);
       // si ya estaba en cocina, el ticket se vuelve a imprimir marcado como modificado
-      if (EN_COCINA.includes(c.estado)) db.prepare('UPDATE comandas SET ticket_impreso = 0, ticket_modificado = 1 WHERE id = ?').run(c.id);
+      if (EN_COCINA.includes(c.estado))
+        db.prepare('UPDATE comandas SET ticket_impreso = ?, ticket_modificado = ? WHERE id = ?').run(sinTicket && sopasSinTicket(c.id) ? 1 : 0, sinTicket ? 0 : 1, c.id);
       if (req.body.enviar && c.estado === 'generado') registrarEstado(c.id, 'enviado_cocina', req.user.id);
     });
     notificarComanda(c.id, 'editada');
+    ticketsAutomaticos(c.id);
+    return obtenerComanda(c.id, true);
+  })
+);
+
+// Elegir segundos de un menú que se pidió solo con la sopa. { segundos: [{ producto_id, cantidad, nota, guarnicion_base_id, guarnicion_eleccion_id }] }
+// Se puede por partes. El precio no cambia; si las sopas ya se imprimieron, cocina recibe un ticket solo con estos segundos.
+app.post(
+  '/api/comandas/:id/items/:itemId/segundos',
+  rol('admin', 'mozo', 'caja'),
+  ruta((req) => {
+    const c = comandaVisible(req);
+    if (['entregado', 'cancelado'].includes(c.estado)) fail(400, 'La comanda ya está cerrada');
+    const fila = c.items.find((i) => i.id === Number(req.params.itemId) && esSegundoPendiente(i));
+    if (!fila) fail(404, 'Esos segundos ya fueron elegidos');
+    if (fila.cobrado > 0) fail(400, 'Ese menú ya está cobrado: anule el cobro para elegir el segundo');
+    const pedidos = Array.isArray(req.body.segundos) ? req.body.segundos : [];
+    const elegidos = prepararItems(pedidos.map((s) => ({ ...s, segundo_pendiente: false, sin_sopa: false })), c.tipo).filter((it) => it.tipo !== 'envase');
+    if (elegidos.some((it) => it.tipo !== 'menu')) fail(400, 'Elija segundos del menú');
+    const n = elegidos.reduce((s, it) => s + it.cantidad, 0);
+    if (n > fila.cantidad) fail(400, `Solo ${fila.cantidad === 1 ? 'falta 1 segundo' : `faltan ${fila.cantidad} segundos`} por elegir`);
+    const enCocina = EN_COCINA.includes(c.estado);
+    tx(() => {
+      const tanda = enCocina && c.ticket_impreso ? c.tanda + 1 : c.tanda;
+      const ins = db.prepare(
+        `INSERT INTO comanda_items (comanda_id, producto_id, nombre, tipo, precio, cantidad, nota, guarnicion_base_id, guarnicion_base, guarnicion_defecto,
+           guarnicion_eleccion_id, guarnicion_eleccion, sopa, refresco, para_llevar, con_envase, tanda, sopa_antes)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+      );
+      for (const it of elegidos)
+        ins.run(c.id, it.producto_id, it.nombre, it.tipo, fila.precio, it.cantidad, it.nota, it.guarnicion_base_id, it.guarnicion_base, it.guarnicion_defecto,
+          it.guarnicion_eleccion_id, it.guarnicion_eleccion, fila.sopa, fila.refresco, fila.para_llevar, fila.con_envase, tanda, fila.tanda < tanda ? 1 : 0);
+      if (n === fila.cantidad) db.prepare('DELETE FROM comanda_items WHERE id = ?').run(fila.id);
+      else db.prepare('UPDATE comanda_items SET cantidad = cantidad - ? WHERE id = ?').run(n, fila.id);
+      db.prepare('UPDATE comandas SET tanda = ?, actualizado_en = ? WHERE id = ?').run(tanda, ahora(), c.id);
+      if (enCocina) registrarEstado(c.id, 'enviado_cocina', req.user.id); // nuevo ticket, y el tiempo de cocina cuenta desde aquí
+    });
+    notificarComanda(c.id, 'estado');
     ticketsAutomaticos(c.id);
     return obtenerComanda(c.id, true);
   })
@@ -1333,7 +1378,8 @@ app.post(
     const permitidos = TRANSICIONES[c.estado]?.[nuevo];
     if (!req.user.roles.includes('admin') && !(permitidos && permitidos.some((r) => req.user.roles.includes(r)))) fail(403, 'No puede hacer ese cambio de estado');
     if (nuevo === 'cancelado' && c.cobrado > 0) fail(400, 'Anule primero el cobro');
-    if (nuevo !== 'cancelado' && nuevo !== 'generado') exigirSegundos(c.items);
+    // con segundos por elegir va a cocina (salen las sopas), pero no se da por entregada (salvo ya pagada)
+    if (nuevo === 'entregado' && !c.pagada) exigirSegundos(c.items);
     tx(() => {
       registrarEstado(c.id, nuevo, req.user.id);
       if (nuevo === 'entregado')
@@ -1360,9 +1406,10 @@ app.post(
     const entregado = bool(req.body.entregado ?? 1);
     tx(() => {
       db.prepare('UPDATE comanda_items SET entregado = ? WHERE id = ?').run(entregado, itemId);
+      // un segundo sin elegir sigue pendiente aunque su sopa ya se haya servido
       const { pendientes } = db
-        .prepare("SELECT COUNT(*) AS pendientes FROM comanda_items WHERE comanda_id = ? AND tipo != 'envase' AND entregado = 0")
-        .get(c.id);
+        .prepare("SELECT COUNT(*) AS pendientes FROM comanda_items WHERE comanda_id = ? AND tipo != 'envase' AND (entregado = 0 OR (nombre = ? AND ? = 0))")
+        .get(c.id, SEGUNDO_PENDIENTE, c.pagada);
       if (pendientes === 0) {
         registrarEstado(c.id, 'entregado', req.user.id);
         actualizarAtencion(c.atencion_id);

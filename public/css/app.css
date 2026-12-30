@@ -456,6 +456,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .mesa-p b { font-size: 1.15rem; line-height: 1.1; }
 .mesa-p small { font-size: .68rem; line-height: 1.15; }
 .mesa-p .t { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.mesa-p .falta-segundo { background: #fff; color: #991b1b; border-radius: 6px; padding: 0 4px; font-weight: 700; }
+.aviso-segundos { background: #fff4e5; border: 1px solid #f5c27a; border-radius: 8px; padding: 8px 10px; }
 .mesa-p.libre { background: #16a34a; border-color: #15803d; }
 .mesa-p.ocupada { background: #ef4444; border-color: #dc2626; }
 .mesa-p.cobrar { background: #f59e0b; border-color: #d97706; }
