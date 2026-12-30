@@ -2243,7 +2243,7 @@ async function vTickets(main) {
       }
       <h3>${tq ? 'En cola de la ticketera' : 'Por imprimir'} (${pendientes.length})</h3>
       ${pendientes.length ? `<div class="grid">${pendientes.map(ticket).join('')}</div>` : '<div class="vacio">No hay tickets pendientes. 👍</div>'}
-      <h3>En cocina · ya impresos (${impresos.length})</h3>
+      <h3>En cocina · ya impresos${S.ticketera?.autoSopas === false ? ' o solo sopas' : ''} (${impresos.length})</h3>
       ${impresos.length ? `<div class="grid">${impresos.map(ticket).join('')}</div>` : '<div class="suave">Ninguno.</div>'}
     </div>`;
   const chk = $('#auto', main);
@@ -3175,6 +3175,8 @@ async function adminImpresora(cont) {
           <label class="campo"><span>Copias de cada comanda</span><select name="copiasComanda">${opt([[1, '1'], [2, '2'], [3, '3']], a.copiasComanda)}</select></label>
           <label class="check"><input type="checkbox" name="caja" ${a.caja ? 'checked' : ''}> Imprimir también precuentas y comprobantes de pago</label>
         </div>
+        <label class="check"><input type="checkbox" name="autoSopas" ${a.autoSopas ? 'checked' : ''}> Sacar ticket de cocina cuando se piden solo las sopas</label>
+        <small class="suave">Desactivado: las sopas ocupan la mesa sin ticket y cocina recibe solo el de los segundos.</small>
         <div class="error" data-err></div>
         <div class="fila envolver">
           <button class="btn primario crecer">Guardar</button>

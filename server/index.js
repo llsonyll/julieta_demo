@@ -1158,6 +1158,10 @@ function exigirSegundos(items) {
   if (items.some(esSegundoPendiente)) fail(400, 'Faltan segundos por elegir');
 }
 
+// Gestión → Impresora: una comanda que solo tiene sopas puede no sacar ticket (cocina recibe solo los segundos)
+const sopasSinTicket = (id) =>
+  !impresora.ajustes().autoSopas && obtenerComanda(id).items.filter((it) => it.tipo !== 'envase').every(esSegundoPendiente);
+
 function guardarItems(comandaId, items) {
   // al editar, un plato ya entregado sigue entregado si no cambió ni se pidieron más
   const firma = (it) => JSON.stringify([it.producto_id, it.nombre, it.nota, it.guarnicion_base_id, it.guarnicion_eleccion_id, it.sopa, it.para_llevar]);
@@ -1187,7 +1191,7 @@ function registrarEstado(comandaId, estado, usuarioId) {
   db.prepare('UPDATE comandas SET estado = ?, actualizado_en = ? WHERE id = ?').run(estado, ahora(), comandaId);
   db.prepare('INSERT INTO comanda_historial (comanda_id, estado, usuario_id, fecha) VALUES (?,?,?,?)').run(comandaId, estado, usuarioId, ahora());
   // al enviarse a cocina queda pendiente de imprimir su ticket
-  if (estado === 'enviado_cocina') db.prepare('UPDATE comandas SET ticket_impreso = 0 WHERE id = ?').run(comandaId);
+  if (estado === 'enviado_cocina') db.prepare('UPDATE comandas SET ticket_impreso = ? WHERE id = ?').run(sopasSinTicket(comandaId) ? 1 : 0, comandaId);
 }
 
 function notificarComanda(id, accion) {
@@ -1305,6 +1309,7 @@ app.put(
     const previos = new Map();
     for (const it of c.items) if (it.producto_id) previos.set(it.producto_id, (previos.get(it.producto_id) || 0) + it.cantidad);
     const items = prepararItems(req.body.items, cab.tipo, previos);
+    const sinTicket = sopasSinTicket(c.id); // cocina aún no recibió nada: no hay ticket que corregir
     tx(() => {
       const actual = db.prepare('SELECT * FROM atenciones WHERE id = ?').get(c.atencion_id);
       const atencionId = elegirAtencion(cab, req.body, actual);
@@ -1315,7 +1320,8 @@ app.put(
       if (atencionId !== c.atencion_id) actualizarAtencion(c.atencion_id);
       guardarItems(c.id, items);
       // si ya estaba en cocina, el ticket se vuelve a imprimir marcado como modificado
-      if (EN_COCINA.includes(c.estado)) db.prepare('UPDATE comandas SET ticket_impreso = 0, ticket_modificado = 1 WHERE id = ?').run(c.id);
+      if (EN_COCINA.includes(c.estado))
+        db.prepare('UPDATE comandas SET ticket_impreso = ?, ticket_modificado = ? WHERE id = ?').run(sinTicket && sopasSinTicket(c.id) ? 1 : 0, sinTicket ? 0 : 1, c.id);
       if (req.body.enviar && c.estado === 'generado') registrarEstado(c.id, 'enviado_cocina', req.user.id);
     });
     notificarComanda(c.id, 'editada');
