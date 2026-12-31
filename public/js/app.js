@@ -3395,7 +3395,27 @@ async function adminCarta(cont) {
 
 /** Configuración general del restaurante */
 async function adminConfiguracion(cont) {
-  const ajustes = await api('GET', '/api/ajustes');
+  const [ajustes, fechasEspeciales] = await Promise.all([api('GET', '/api/ajustes'), api('GET', '/api/fechas-especiales')]);
+  const cfg = ajustes.config_tipos_dia || { menu: [1, 2, 3, 4, 5], extras: [0, 1, 2, 3, 4, 5, 6] };
+  const DIAS_SEMANA = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+  const filasDias = DIAS_SEMANA.map((nombre, i) => `
+    <tr>
+      <td>${nombre}</td>
+      <td style="text-align:center"><label class="check"><input type="checkbox" name="menu_${i}" ${cfg.menu.includes(i) ? 'checked' : ''}></label></td>
+      <td style="text-align:center"><label class="check"><input type="checkbox" name="extras_${i}" ${cfg.extras.includes(i) ? 'checked' : ''}></label></td>
+    </tr>`).join('');
+  const renderFechasEspeciales = (lista) => {
+    if (!lista.length) return '<p class="suave peq">No hay días especiales configurados.</p>';
+    return `<ul class="lista-items">${lista.map((f) => `
+      <li class="fila entre envolver" style="gap:.5rem;padding:.4rem 0;border-bottom:1px solid var(--borde,#e5e7eb)">
+        <span>
+          <b>${esc(f.fecha)}</b>
+          ${f.nota ? `<span class="suave"> · ${esc(f.nota)}</span>` : ''}
+          <span class="suave"> — ${f.habilitar_menu ? 'Menú' : '<s>Menú</s>'}, ${f.habilitar_extras ? 'Extras' : '<s>Extras</s>'}</span>
+        </span>
+        <button class="btn chico" data-eliminar-fe="${esc(f.fecha)}" aria-label="Eliminar">✕</button>
+      </li>`).join('')}</ul>`;
+  };
   cont.innerHTML = `
     <div class="pila">
       <div class="tarjeta pila">
@@ -3421,17 +3441,90 @@ async function adminConfiguracion(cont) {
           <button class="btn primario" type="submit">Guardar</button>
         </form>
       </div>
+      <div class="tarjeta pila">
+        <h3>📅 Tipos de plato por día de semana</h3>
+        <p class="suave peq">Define qué tipos de platos se ofrecen cada día por defecto. Los días especiales tienen prioridad sobre esta configuración.</p>
+        <table id="tabla-tipos-dia" style="width:100%;border-collapse:collapse">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:.3rem .5rem">Día</th>
+              <th style="text-align:center;padding:.3rem .5rem">Menú del día</th>
+              <th style="text-align:center;padding:.3rem .5rem">Extras</th>
+            </tr>
+          </thead>
+          <tbody>${filasDias}</tbody>
+        </table>
+        <button class="btn primario" id="btn-guardar-tipos" style="align-self:flex-start">Guardar</button>
+      </div>
+      <div class="tarjeta pila">
+        <h3>🗓️ Días especiales / Feriados</h3>
+        <p class="suave peq">Override para fechas puntuales que no siguen la programación semanal. Útil para feriados donde se sirven ambos tipos o solo uno.</p>
+        <form class="fila envolver" id="form-fecha-especial" novalidate style="gap:.5rem;align-items:center">
+          <input type="date" class="entrada" name="fecha" required style="flex:0 0 auto">
+          <label class="check" style="white-space:nowrap"><input type="checkbox" name="habilitar_menu" checked> Menú del día</label>
+          <label class="check" style="white-space:nowrap"><input type="checkbox" name="habilitar_extras" checked> Extras</label>
+          <input type="text" class="entrada crecer" name="nota" placeholder="Nota (ej: Feriado)" maxlength="100" autocomplete="off">
+          <button class="btn primario" type="submit">Agregar</button>
+        </form>
+        <div id="lista-fechas-especiales"></div>
+      </div>
       <div class="tarjeta pila" id="cfg-descargas"></div>
     </div>`;
+  let feList = [...fechasEspeciales];
+  const pintarFechas = () => {
+    $('#lista-fechas-especiales', cont).innerHTML = renderFechasEspeciales(feList);
+    cont.querySelectorAll('[data-eliminar-fe]').forEach((btn) => {
+      btn.onclick = async () => {
+        const fecha = btn.dataset.eliminarFe;
+        try {
+          await api('DELETE', `/api/fechas-especiales/${fecha}`);
+          feList = feList.filter((f) => f.fecha !== fecha);
+          pintarFechas();
+          toast('Fecha eliminada', 'ok');
+        } catch (err) { toast(err.message, 'error'); }
+      };
+    });
+  };
+  pintarFechas();
   configDescargas($('#cfg-descargas', cont));
   $('#form-config', cont).onsubmit = async (e) => {
     e.preventDefault();
     try {
       await api('PUT', '/api/ajustes', { precio_menu: e.target.precio_menu.value, precio_envase: e.target.precio_envase.value, precio_sin_sopa: e.target.precio_sin_sopa.value });
       toast('Configuración guardada', 'ok');
-    } catch (err) {
-      toast(err.message, 'error');
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  $('#btn-guardar-tipos', cont).onclick = async () => {
+    const tabla = $('#tabla-tipos-dia', cont);
+    const menu = [], extras = [];
+    for (let i = 0; i < 7; i++) {
+      if (tabla.querySelector(`[name="menu_${i}"]`)?.checked) menu.push(i);
+      if (tabla.querySelector(`[name="extras_${i}"]`)?.checked) extras.push(i);
     }
+    try {
+      await api('PUT', '/api/ajustes', { config_tipos_dia: { menu, extras } });
+      toast('Configuración semanal guardada', 'ok');
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  $('#form-fecha-especial', cont).onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (!f.fecha.value) return toast('Indique la fecha', 'error');
+    try {
+      await api('POST', '/api/fechas-especiales', {
+        fecha: f.fecha.value,
+        habilitar_menu: f.habilitar_menu.checked,
+        habilitar_extras: f.habilitar_extras.checked,
+        nota: f.nota.value,
+      });
+      const nueva = { fecha: f.fecha.value, habilitar_menu: f.habilitar_menu.checked ? 1 : 0, habilitar_extras: f.habilitar_extras.checked ? 1 : 0, nota: f.nota.value };
+      const idx = feList.findIndex((x) => x.fecha === nueva.fecha);
+      if (idx >= 0) feList[idx] = nueva; else feList.push(nueva);
+      feList.sort((a, b) => a.fecha.localeCompare(b.fecha));
+      pintarFechas();
+      f.reset();
+      toast('Día especial guardado', 'ok');
+    } catch (err) { toast(err.message, 'error'); }
   };
 }
 

@@ -660,6 +660,21 @@ const precioSinSopa = () => {
 };
 const guardarAjuste = (clave, valor) =>
   db.prepare('INSERT INTO ajustes (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor').run(clave, String(valor));
+// Configuración de tipos de plato por día de semana: { menu: [1,2,3,4,5], extras: [0,1,2,3,4,5,6] }
+// 0=Dom, 1=Lun, 2=Mar, 3=Mié, 4=Jue, 5=Vie, 6=Sáb (igual que Date.getDay())
+const CONFIG_TIPOS_DIA_DEFAULT = { menu: [1, 2, 3, 4, 5], extras: [0, 1, 2, 3, 4, 5, 6] };
+const configTiposDia = () => {
+  const v = db.prepare("SELECT valor FROM ajustes WHERE clave = 'config_tipos_dia'").get()?.valor;
+  try { return v ? JSON.parse(v) : CONFIG_TIPOS_DIA_DEFAULT; } catch { return CONFIG_TIPOS_DIA_DEFAULT; }
+};
+// Tipos habilitados para una fecha: las fechas especiales tienen prioridad sobre la semana habitual
+function tiposHabilitados(fecha) {
+  const especial = db.prepare('SELECT * FROM fechas_especiales WHERE fecha = ?').get(fecha);
+  if (especial) return { menu: !!especial.habilitar_menu, extras: !!especial.habilitar_extras };
+  const cfg = configTiposDia();
+  const dow = new Date(fecha + 'T12:00:00').getDay();
+  return { menu: (cfg.menu || []).includes(dow), extras: (cfg.extras || []).includes(dow) };
+}
 // Sopa / refresco del día. Sin sopa elegida no hay menú ese día; el refresco es opcional
 const unicoDelDia = (fecha, rol) =>
   db.prepare(`SELECT p.* FROM menu_dia m JOIN productos p ON p.id = m.producto_id
@@ -780,6 +795,8 @@ app.delete(
 
 // ---------------- carta del día ----------------
 function cartaDelDia(fecha, completo) {
+  // En modo admin (completo) se muestran todos los tipos para poder configurar la carta
+  const tipos = completo ? { menu: true, extras: true } : tiposHabilitados(fecha);
   const enMenu = new Set(db.prepare('SELECT producto_id FROM menu_dia WHERE fecha = ?').all(fecha).map((r) => r.producto_id));
   const sopa = unicoDelDia(fecha, 'sopa');
   const refresco = unicoDelDia(fecha, 'refresco');
@@ -798,13 +815,14 @@ function cartaDelDia(fecha, completo) {
     precio_menu: precioMenu(),
     precio_envase: precioEnvase(),
     precio_sin_sopa: precioSinSopa(),
+    tipos_habilitados: tipos,
     sopa,
     refresco,
     sopas: productos.filter((p) => p.tipo === 'menu' && p.menu_rol === 'sopa' && (completo || p.en_carta)),
     refrescos: productos.filter((p) => p.tipo === 'menu' && p.menu_rol === 'refresco' && (completo || p.en_carta)),
     // segundos del menú: fijos (todos los días con menú) + variables del día
-    menu: productos.filter((p) => p.tipo === 'menu' && !UNICOS_DIA.includes(p.menu_rol) && (completo || (p.en_carta && sopa))),
-    extras: productos.filter((p) => p.tipo === 'extra'),
+    menu: tipos.menu ? productos.filter((p) => p.tipo === 'menu' && !UNICOS_DIA.includes(p.menu_rol) && (completo || (p.en_carta && sopa))) : [],
+    extras: tipos.extras ? productos.filter((p) => p.tipo === 'extra') : [],
     bebidas: productos.filter((p) => p.tipo === 'bebidas'),
     guarniciones,
   };
@@ -854,7 +872,7 @@ app.post(
 app.get(
   '/api/ajustes',
   rol('admin'),
-  ruta(() => ({ precio_menu: precioMenu(), precio_envase: precioEnvase(), precio_sin_sopa: precioSinSopa() }))
+  ruta(() => ({ precio_menu: precioMenu(), precio_envase: precioEnvase(), precio_sin_sopa: precioSinSopa(), config_tipos_dia: configTiposDia() }))
 );
 
 // Configuración: { precio_menu?, precio_envase? }
@@ -868,9 +886,44 @@ app.put(
       return redondear(n);
     };
     const cambios = ['precio_menu', 'precio_envase', 'precio_sin_sopa'].filter((k) => req.body[k] !== undefined).map((k) => [k, precio(k)]);
+    if (req.body.config_tipos_dia !== undefined) {
+      const cfg = req.body.config_tipos_dia;
+      const diasValidos = (arr) => Array.isArray(arr) && arr.every((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+      if (!cfg || !diasValidos(cfg.menu) || !diasValidos(cfg.extras)) fail(400, 'Configuración de tipos inválida');
+      cambios.push(['config_tipos_dia', JSON.stringify({ menu: cfg.menu, extras: cfg.extras })]);
+    }
     tx(() => cambios.forEach(([k, v]) => guardarAjuste(k, v)));
     emitir('productos');
-    return { precio_menu: precioMenu(), precio_envase: precioEnvase(), precio_sin_sopa: precioSinSopa() };
+    return { precio_menu: precioMenu(), precio_envase: precioEnvase(), precio_sin_sopa: precioSinSopa(), config_tipos_dia: configTiposDia() };
+  })
+);
+
+// Fechas especiales: feriados o cualquier día con configuración de tipos distinta a la semana habitual
+app.get(
+  '/api/fechas-especiales',
+  rol('admin'),
+  ruta(() => db.prepare('SELECT * FROM fechas_especiales ORDER BY fecha').all())
+);
+app.post(
+  '/api/fechas-especiales',
+  rol('admin'),
+  ruta((req) => {
+    const fecha = esFecha(req.body.fecha) ? req.body.fecha : fail(400, 'Fecha inválida');
+    db.prepare(
+      'INSERT INTO fechas_especiales (fecha, habilitar_menu, habilitar_extras, nota) VALUES (?,?,?,?) ON CONFLICT(fecha) DO UPDATE SET habilitar_menu=excluded.habilitar_menu, habilitar_extras=excluded.habilitar_extras, nota=excluded.nota'
+    ).run(fecha, bool(req.body.habilitar_menu), bool(req.body.habilitar_extras), texto(req.body.nota, 100));
+    emitir('productos');
+    return { ok: true };
+  })
+);
+app.delete(
+  '/api/fechas-especiales/:fecha',
+  rol('admin'),
+  ruta((req) => {
+    if (!esFecha(req.params.fecha)) fail(400, 'Fecha inválida');
+    db.prepare('DELETE FROM fechas_especiales WHERE fecha = ?').run(req.params.fecha);
+    emitir('productos');
+    return { ok: true };
   })
 );
 
