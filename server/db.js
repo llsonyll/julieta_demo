@@ -222,6 +222,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS guarniciones_agotadas (
   guarnicion_id INTEGER NOT NULL REFERENCES guarniciones(id) ON DELETE CASCADE,
   PRIMARY KEY (fecha, guarnicion_id)
 )`);
+// Configuración de fechas especiales: feriados o días con tipos de plato distintos a la semana habitual
+db.exec(`CREATE TABLE IF NOT EXISTS fechas_especiales (
+  fecha TEXT PRIMARY KEY,
+  habilitar_menu INTEGER NOT NULL DEFAULT 1,
+  habilitar_extras INTEGER NOT NULL DEFAULT 1,
+  nota TEXT NOT NULL DEFAULT ''
+)`);
 db.exec(`CREATE TABLE IF NOT EXISTS plano_elementos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   piso TEXT NOT NULL,
